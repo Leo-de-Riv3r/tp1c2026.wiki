@@ -39,64 +39,22 @@ La organización está orientada al dominio: cada carpeta agrupa una capa releva
 | Validation | Se realiza en servicios y excepciones de dominio; no hay capa de validación con anotaciones externas. |
 | Authentication / Authorization | No existe un middleware de seguridad HTTP; el backend actual utiliza `userId` como identificador implícito en query params. |
 
-# Patrón de acceso a datos y servicios
-
-El flujo de una petición en este backend es:
-
-```text
-request HTTP
-route
-controller
-service
-repository
-database
-```
-
-Dentro de ese flujo:
-
-- La validación de entrada ocurre mayormente en servicios.
-- Las reglas de negocio residen en los servicios (`FiguritasService`, `PublicacionesService`, `FeedbackService`, `BucketService`).
-- Los controladores dejan de conocer la lógica de negocio cuando delegan a servicios.
-- Los repositorios comienzan las preocupaciones de persistencia y no contienen reglas de negocio complejas.
-
-Ejemplo de patrón en TypeScript para ilustrar la separación:
-
-```ts
-export const createProposal = async (
-  publicationId: number,
-  userId: number,
-  payload: ProposalDto
-): Promise<void> => {
-  const publication = await publicationRepository.findById(publicationId);
-
-  if (!publication) {
-    throw new NotFoundError("Publicación inexistente");
-  }
-
-  if (publication.ownerId === userId) {
-    throw new ConflictError("No se puede ofertar sobre una publicación propia");
-  }
-
-  await proposalRepository.save({
-    publicationId,
-    userId,
-    offeredStickerId: payload.offeredStickerId,
-    requestedStickerId: payload.requestedStickerId,
-  });
-};
-```
-
 # Autenticación y autorización
 
-En el backend actual no existe un mecanismo de autenticación ni autorización basado en tokens, sesiones o roles.
+Login y registro se exponen en `POST /auth` (`AuthController`): `AuthService` valida credenciales y emite JWTs cuyo subject es `userId` e incluyen los claims `email` y `role`; los tokens se firman con `jwt.secret` y expiran según `jwt.expiration`.
 
-- No hay rutas de login o registro implementadas.
-- No existe JWT, OAuth, ni manejo de sesión.
-- La identificación del actor se realiza con `userId` pasado como query parameter en los endpoints que lo requieren.
-- No hay protección de ruta explícita: cualquier petición a un endpoint con `userId` válido es aceptada.
-- No hay distinción real entre usuario y admin en la capa actual.
+El filtro `JwtAuthenticationFilter` valida el header `Authorization: Bearer <token>` (omite `OPTIONS` y rutas públicas) y, si el token es válido, coloca `request.setAttribute("userId", ...)` y `request.setAttribute("role", ...)` para que los controladores los lean con `@RequestAttribute`. 
 
-Esto implica que el modelo de seguridad actual es mínimo y debe reforzarse en futuras iteraciones con un middleware de autenticación y roles que reemplace el uso directo de `userId` en query params.
+Los endpoints públicos son `POST /auth/login`, `POST /auth/register` y `POST /auth/admin/login`.
+
+TODOs:
+
+- Alinear `isPublicEndpoint` en `JwtAuthenticationFilter` con los mappings reales (`/auth`) o configurar `server.servlet.context-path=/api`.
+- Restringir orígenes CORS en `CorsConfig` (eliminar `*` en producción).
+- Reemplazar `admin.password` por `admin.password-hash` y documentar cómo generar el hash (BCrypt).
+- Implementar revocación de tokens o lista negra si se requiere logout efectivo.
+- Añadir comprobaciones de rol en endpoints administrativos (p. ej. `@PreAuthorize` o validaciones explícitas usando `role`).
+- Guardar `jwt.secret` en un secret manager o variables de entorno seguras.
 
 # Manejo de errores
 
@@ -106,13 +64,6 @@ La estrategia de errores es:
 - Hay subclases concretas como `BadInputException`, `ConflictException`, `NotFoundException`, `UnauthorizedException`, `UserNotFoundException`.
 - `GlobalExceptionAdvice` intercepta `CustomException` y devuelve el mensaje con el `HttpStatus` específico.
 - Cualquier excepción no controlada cae en el handler genérico y devuelve `500 Error inesperado`.
-
-Las validaciones de negocio devuelven:
-
-- `ConflictException` para reglas de unicidad o estado inválido.
-- `NotFoundException` para recursos inexistentes.
-- `UnauthorizedException` para acciones sobre recursos de otros usuarios.
-- `BadInputException` para datos de entrada inconsistentes.
 
 La capa de controller no maneja errores específicos; confía en el `RestControllerAdvice` global.
 
@@ -131,75 +82,83 @@ No hay configuración CORS en el backend actual.
 
 Logging se maneja con la configuración estándar de Spring Boot.
 
-`BucketProperties` mapea `app.bucket.*` para controlar el número de buckets y parámetros de sugerencia.
-
-`GeneradorSugerencias` usa `@Scheduled(cron = "${app.scheduled.example.cron:0 0 * * * *}")` para ejecutar la recomputación de sugerencias periódicamente.
-
 # Testing
 
-La estrategia de pruebas del backend es principalmente de integración:
+```TODO```
 
-- `@SpringBootTest` levanta contexto completo de Spring.
-- `@AutoConfigureMockMvc` habilita pruebas de rutas HTTP con MockMvc.
-- La base de datos es H2 en memoria durante los tests.
-- Se usan repositorios reales para verificar cambios persistidos.
+# Rutas de la API (Controladores)
 
-Las pruebas existentes cubren:
+Notas:
+- Rutas y comportamientos extraídos de los controladores en `src/main/java/com/tacs/tp1c2026/controllers`.
+- "Autenticación requerida" marca endpoints que dependen de un `@RequestAttribute("userId")` (es decir, el controlador espera que esté presente el id de usuario autenticado).
+- Los nombres de DTO/clases se muestran tal como aparecen en las firmas de los métodos.
 
-- registro de figuritas repetidas
-- registro de figuritas faltantes
-- publicación de intercambio
-- oferta de propuesta
-- aceptación de propuesta
+---
 
-No hay pruebas unitarias explícitas de servicios aislados ni mocks de repositorios.
+## AuthController (`/auth`)
 
-No hay pruebas automatizadas de error 404/401 más allá de la lógica de servicio.
+| Ruta | Método | Descripción | Autenticación requerida | Parámetros | Respuestas |
+|---|---:|---|---|---|---|
+| `/auth/login` | POST | Inicio de sesión de usuario | No | Body: `LoginDTO` (`@Valid`) | `200 OK` → `LoginResponseDto` |
+| `/auth/register` | POST | Registrar nuevo usuario | No | Body: `RegisterDTO` (`@Valid`) | `201 Created` → `UserDto` |
+| `/auth/admin/login` | POST | Inicio de sesión de admin | No | Body: `LoginDTO` (`@Valid`) | `200 OK` → `LoginResponseDto` |
+| `/auth/logout` | POST | Logout (endpoint sin estado) | No aplicado en el controlador | Ninguno | `200 OK` → cuerpo vacío |
 
-No hay fixtures externos; los tests construyen los datos de usuario en el `@BeforeEach`.
+---
 
-# Rutas de la API
+## AuctionsController (`/auctions`)
 
-## Auth
+| Ruta | Método | Descripción | Autenticación requerida | Parámetros | Respuestas |
+|---|---:|---|---|---|---|
+| `/auctions` | POST | Crear una subasta sobre una figurita repetida del usuario | Sí (`@RequestAttribute("userId")`) | Body: `CreateAuctionDTO` (`@Valid`) | `201 Created` → `{ timestamp, message, auctionId }` |
+| `/auctions` | GET | Buscar subastas activas (paginado + filtros) | No | Query: `page` (por defecto 1), `per_page` (por defecto 10), opcionales `name`, `country`, `team`, `category`, `cardType` | `200 OK` → `PaginationDtoOutput<AuctionDto>` |
+| `/auctions/createdByMe` | GET | Obtener subastas creadas por el usuario actual | Sí (`@RequestAttribute("userId")`) | Query: `page`, `per_page` | `200 OK` → `PaginationDtoOutput<AuctionDto>` |
+| `/auctions/{auctionId}` | GET | Detalle de una subasta | No | Path: `auctionId` | `200 OK` → `AuctionDto` |
+| `/auctions/{auctionId}/offers` | POST | Crear una oferta en una subasta | Sí (`@RequestAttribute("userId")`) | Path: `auctionId`; Body: `CreationAuctionOfferDTO` (`@Valid`) | `201 Created` → `{ timestamp, message }` |
+| `/auctions/{auctionId}/interested` | POST | Marcar al usuario como interesado en la subasta | Sí (`@RequestAttribute("userId")`) | Path: `auctionId` | `204 No Content` |
+| `/auctions/{auctionId}` | DELETE | Cancelar una subasta del usuario | Sí (`@RequestAttribute("userId")`) | Path: `auctionId` | `204 No Content` |
+| `/auctions/{auctionId}/offers/{offerId}` | DELETE | Cancelar una oferta del usuario | Sí (`@RequestAttribute("userId")`) | Path: `auctionId`, `offerId` | `204 No Content` |
+| `/auctions/{auctionId}/offers/{offerId}/best` | PUT | Marcar una oferta como "mejor" (acción del dueño) | Sí (`@RequestAttribute("userId")`) | Path: `auctionId`, `offerId` | `204 No Content` |
+| `/auctions/{auctionId}/offers/{offerId}/reject` | PUT | Rechazar una oferta (acción del dueño) | Sí (`@RequestAttribute("userId")`) | Path: `auctionId`, `offerId` | `204 No Content` |
 
-| Método | Ruta | Descripción | Auth requerida | Roles permitidos | Body / Params / Query | Respuesta |
-| -- | -- | -- | -- | -- | -- | -- |
-| N/A | N/A | No hay endpoints de autenticación implementados. La aplicación actual usa `userId` para identificar al actor. | No | N/A | N/A | N/A |
+---
 
-## Usuarios
+## CardsController (`/cards`)
 
-| Método | Ruta | Descripción | Auth requerida | Roles permitidos | Body / Params / Query | Respuesta |
-| -- | -- | -- | -- | -- | -- | -- |
-| GET | `/usuario/{id}/sugerencias` | Devuelve sugerencias de intercambio para el usuario identificado por `id`, basadas en vecinos de buckets. | No | User-scoped (sin auth) | Path: `id` | `SugerenciasResponseDto` con lista de `SugerenciaIntercambioDto` |
+| Ruta | Método | Descripción | Autenticación requerida | Parámetros | Respuestas |
+|---|---:|---|---|---|---|
+| `/cards/catalog` | GET | Retornar el catálogo completo de figuritas (solo lectura) | No | Ninguno | `200 OK` → `List<Card>` |
+| `/cards/catalog/{id}` | GET | Obtener una figurita del catálogo por ID | No | Path: `id` | `200 OK` → `Card` |
+| `/cards/search` | GET | Buscar figuritas disponibles en publicaciones/subastas activas (placeholder) | No | Query opcionales: `number`, `description`, `country`, `category`, `type` | `501 Not Implemented` |
 
-## Figuritas
+---
 
-| Método | Ruta | Descripción | Auth requerida | Roles permitidos | Body / Params / Query | Respuesta |
-| -- | -- | -- | -- | -- | -- | -- |
-| POST | `/api/figuritas/registrar-repetida` | Agrega una figurita repetida al usuario, crea la figurita si no existe y actualiza los buckets de sugerencias. | No | User-scoped (sin auth) | Body: `FiguritaRepetidaDto`<br>Query: `userId` | Texto plano: `Figurita repetida agregada` |
-| POST | `/api/figuritas/registrar-faltante` | Registra una figurita faltante para el usuario y actualiza buckets. | No | User-scoped (sin auth) | Body: `FiguritaFaltanteDto`<br>Query: `userId` | Texto plano: `Figurita faltante registrada` |
+## ExchangesController (`/exchanges`)
 
-## Intercambios
+| Ruta | Método | Descripción | Autenticación requerida | Parámetros | Respuestas |
+|---|---:|---|---|---|---|
+| `/exchanges` | POST | Crear una publicación de intercambio | Sí (`@RequestAttribute("userId")`) | Body: `CreateTradePublicationDto` (`@Valid`) | `201 Created` → `{ timestamp, message, publicationId }` |
+| `/exchanges` | GET | Buscar publicaciones de intercambio activas (paginado + filtros) | No | Query: `page` (por defecto 1), `per_page` (por defecto 10), opcionales `name`, `country`, `team`, `category`, `cardType` | `200 OK` → `PaginationDtoOutput<TradePublicationDto>` |
+| `/exchanges/createdByMe` | GET | Obtener publicaciones creadas por el usuario actual | Sí (`@RequestAttribute("userId")`) | Query: `page`, `per_page` | `200 OK` → `PaginationDtoOutput<TradePublicationDto>` |
+| `/exchanges/{publicationId}` | DELETE | Cancelar una publicación del usuario | Sí (`@RequestAttribute("userId")`) | Path: `publicationId` | `204 No Content` |
+| `/exchanges/{publicationId}/proposals` | POST | Crear una propuesta para una publicación | Sí (`@RequestAttribute("userId")`) | Path: `publicationId`; Body: `CreateTradeProposalDTO` (`@Valid`) | `201 Created` → `{ timestamp, message }` |
+| `/exchanges/{publicationId}/proposals/{proposalId}` | PUT | Aceptar o rechazar una propuesta | Sí (`@RequestAttribute("userId")`) | Path: `publicationId`, `proposalId`; Body: `ReviewProposalDto` (`@Valid`) | `200 OK` → `{ timestamp, message }` |
+| `/exchanges/feedback` | POST | Agregar feedback sobre una publicación finalizada | Sí (`@RequestAttribute("userId")`) | Body: `NewFeedbackDto` (`@Valid`) | `201 Created` → `{ timestamp, message }` |
 
-| Método | Ruta | Descripción | Auth requerida | Roles permitidos | Body / Params / Query | Respuesta |
-| -- | -- | -- | -- | -- | -- | -- |
-| POST | `/api/publicaciones/intercambios` | Publica una figurita repetida para intercambio en nombre del usuario. | No | User-scoped (sin auth) | Query: `userId`, `numFigurita` | Texto plano: `Publicacion de intercambio realizada` |
-| GET | `/api/publicaciones` | Busca publicaciones activas filtrando por selección, nombre de jugador, equipo, categoría y página. | No | Público | Query: `seleccion`, `nombreJugador`, `equipo`, `categoria`, `page`, `per_page` | `PaginacionDto<PublicacionDto>` |
-| GET | `/api/publicaciones/propuestas` | Lista las propuestas recibidas para el usuario dueño de publicaciones. | No | User-scoped (sin auth) | Query: `userId` | `List<PropuestaRecibidaDto>` |
+---
 
-## Propuestas
+## UsersController (`/users`)
 
-| Método | Ruta | Descripción | Auth requerida | Roles permitidos | Body / Params / Query | Respuesta |
-| -- | -- | -- | -- | -- | -- | -- |
-| POST | `/api/publicaciones/intercambios/{publicacionId}/propuestas` | Ofrece una propuesta de intercambio sobre una publicación existente. | No | User-scoped (sin auth) | Path: `publicacionId`<br>Query: `userId`<br>Body: `PropuestaIntercambioDto` | Texto plano: `Propuesta de intercambio realizada` |
-| PUT | `/api/publicaciones/intercambios/{publicacionId}/propuestas/{propuestaId}/rechazar` | Rechaza una propuesta enviada por el usuario dueño de la propuesta. | No | User-scoped (sin auth) | Path: `publicacionId`, `propuestaId`<br>Query: `userId` | Texto plano: `Propuesta de intercambio rechazada` |
-| PUT | `/api/publicaciones/intercambios/{publicacionId}/propuestas/{propuestaId}/aceptar` | Acepta una propuesta; actualiza estado de publicación, cantidad de figurita y rechaza propuestas alternativas. | No | User-scoped (sin auth) | Path: `publicacionId`, `propuestaId`<br>Query: `userId` | Texto plano: `Propuesta de intercambio rechazada` (respuesta textual actual en código) |
+| Ruta | Método | Descripción | Autenticación requerida | Parámetros | Respuestas |
+|---|---:|---|---|---|---|
+| `/users` | GET | Retornar todos los usuarios (pensado para vista de admin) | No aplicado en el controlador (comentario: vista admin) | Ninguno | `200 OK` → `List<UserDto>` |
+| `/users/{id}` | GET | Obtener un usuario por ID | No | Path: `id` | `200 OK` → `UserDto` |
+| `/users/{id}/collection` | GET | Obtener la colección de figuritas de un usuario | No | Path: `id` | `200 OK` → `List<CollectionCard>` |
+| `/users/{id}/collection` | POST | Agregar una figurita a la colección del usuario (crea o incrementa) | Sí (`@RequestAttribute("userId")` usado) | Path: `id` (recibido por el controlador; el servicio usa el `userId` del request); Body: `AddToCollectionRequest` (`@Valid`) | `201 Created` (si se creó) o `200 OK` (si se incrementó) → `CollectionCard` |
+| `/users/{id}/collection/{cardId}` | PATCH | Decrementar la cantidad de una figurita en la colección del usuario (elimina si llega a 0) | No (no aplicado en la firma del método) | Path: `id`, `cardId` | `204 No Content` |
+| `/users/{id}/missing-cards` | GET | Obtener la lista de figuritas que le faltan al usuario | No | Path: `id` | `200 OK` → `List<MissingCard>` |
+| `/users/{id}/missing-cards` | POST | Marcar una figurita como faltante para el usuario | No (no aplicado en la firma del método) | Path: `id`; Body: `AddMissingCardRequest` (`@Valid`) | `201 Created` → `MissingCard` |
 
-## Feedback
-
-| Método | Ruta | Descripción | Auth requerida | Roles permitidos | Body / Params / Query | Respuesta |
-| -- | -- | -- | -- | -- | -- | -- |
-| POST | `/api/feedback/` | Publica feedback sobre una publicación de intercambio finalizada; sólo el calificador puede dejar feedback. | No | User-scoped (sin auth) | Query: `userId`<br>Body: `NuevoFeedbackDto` | Texto plano: `Feedback created successfully` |
 
 # Notas de integración
 

@@ -158,10 +158,3 @@ Notas:
 | `/users/{id}/collection/{cardId}` | PATCH | Decrementar la cantidad de una figurita en la colección del usuario (elimina si llega a 0) | No (no aplicado en la firma del método) | Path: `id`, `cardId` | `204 No Content` |
 | `/users/{id}/missing-cards` | GET | Obtener la lista de figuritas que le faltan al usuario | No | Path: `id` | `200 OK` → `List<MissingCard>` |
 | `/users/{id}/missing-cards` | POST | Marcar una figurita como faltante para el usuario | No (no aplicado en la firma del método) | Path: `id`; Body: `AddMissingCardRequest` (`@Valid`) | `201 Created` → `MissingCard` |
-
-
-# Notas de integración
-
-- El backend actual no expone un endpoint de login; los clientes deben proveer `userId` explícitamente.
-- No hay rutas de administrador ni separación de flujo admin/user en la API actual.
-- El endpoint de sugerencias utiliza datos de `Usuario` y `FiguritaColeccion` para construir la recomendación sin una capa REST adicional de sugerencias.

@@ -158,3 +158,4 @@ Notas:
 | `/users/{id}/collection/{cardId}` | PATCH | Decrementar la cantidad de una figurita en la colección del usuario (elimina si llega a 0) | No (no aplicado en la firma del método) | Path: `id`, `cardId` | `204 No Content` |
 | `/users/{id}/missing-cards` | GET | Obtener la lista de figuritas que le faltan al usuario | No | Path: `id` | `200 OK` → `List<MissingCard>` |
 | `/users/{id}/missing-cards` | POST | Marcar una figurita como faltante para el usuario | No (no aplicado en la firma del método) | Path: `id`; Body: `AddMissingCardRequest` (`@Valid`) | `201 Created` → `MissingCard` |
+

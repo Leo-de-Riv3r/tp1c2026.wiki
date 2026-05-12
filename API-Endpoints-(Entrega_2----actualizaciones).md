@@ -1,4 +1,4 @@
-# API Endpoints — Entrega_2 + actualizaciones post-entrega (master)
+# API Endpoints — Entrega_2 + actualizaciones post-entrega
 
 En esta página detallamos el estado de los controllers al momento de la Entrega 2 (tag `Entrega_2`)
 Al final del documento hay una sección con los cambios post-entrega que ya viven fuera de master (y serán mergeados a la brevedad), para que quede registrado qué se estuvo actualizando/corrigiendo

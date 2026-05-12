@@ -15,15 +15,15 @@
 
 # Estructura general
 
-- `controllers` — controladores REST por dominio (`UsuariosController`, `FiguritasController`, `PublicacionesController`, `FeedbackController`) que reciben HTTP y delegan casos de uso.
-- `services` — lógica de negocio y reglas de dominio; cada servicio encapsula un flujo de uso (figuritas, publicaciones, feedback, bucket suggestion).
-- `repositories` — interfaces JPA que representan la frontera de persistencia y consultas específicas por agregado.
-- `entities` — entidades JPA del modelo del dominio, colecciones de stickers, usuarios y propuestas, además de DTOs de entrada/salida.
-- `exceptions` — errores de dominio y handler global que normaliza respuestas HTTP.
-- `properties` — configuración centralizada con `BucketProperties` mapeada desde `application.properties`.
-- `scheduled` — tareas periódicas de backend (`GeneradorSugerencias`) que actualizan buckets y sugerencias.
-- `resources` — configuración de datasource H2, JPA/Hibernate y consola H2.
-- `tp1c2026` — pruebas de integración que ejercitan rutas REST y flujo de persistencia con H2.
+- `controllers` — controladores REST por dominio (`AuthController`, `UsersController`, `CardsController`, `PublicationsController`, `ProposalsController`, `AuctionsController`, `ExchangesController`) que reciben HTTP y delegan en servicios.
+- `services` — lógica de negocio y reglas de dominio; cada servicio encapsula un flujo de uso (`AuthService`, `UserService`, `CardService`, `PublicationService`, `ProposalService`, `AuctionService`, `ExchangeService`).
+- `repositories` — interfaces Spring Data MongoDB que representan la frontera de persistencia, más implementaciones custom en `repositories/impl` para queries con `MongoTemplate`.
+- `entities` — documentos Mongo del modelo del dominio (`User`, `Card`, `TradePublication`, `TradeProposal`, `Auction`, `Exchange`) con subdocumentos embebidos (`CollectionCard`, `MissingCard`, `AuctionOffer`, `Feedback`), además de DTOs de entrada/salida bajo `entities/dto`.
+- `exceptions` — errores de dominio y `GlobalExceptionAdvice` que normaliza respuestas HTTP.
+- `config` — `JwtAuthenticationFilter`, `MongoConfig` y registro del filter en la cadena Spring.
+- `scheduled` — tareas periódicas: `AuctionCloser`, `SubastaAlert`, `SuggestionGenerator`.
+- `resources` — configuración de la conexión a MongoDB, JWT y admin.
+- `CorsConfig` — bean global de CORS (hoy con `*`, ver TODOs).
 
 La organización está orientada al dominio: cada carpeta agrupa una capa relevante para el flujo de negocio, no filtros por tipo de archivo aislados del dominio.
 
@@ -34,10 +34,10 @@ La organización está orientada al dominio: cada carpeta agrupa una capa releva
 | Routes | Exponer rutas HTTP y mapear parámetros, query y body hacia controladores. |
 | Controllers | Transformar la entrada HTTP a llamadas de servicio, devolver DTOs y mensajes planos; no contienen reglas de negocio. |
 | Services | Implementar reglas de negocio, validaciones de dominio y orquestar repositorios/entidades. |
-| Repositories / Persistence | Gestionar acceso a la base de datos, consultas y transacciones JPA. |
-| Middlewares | Centralizar errores y respuestas de excepción; hoy se basa en `GlobalExceptionAdvice`. |
-| Validation | Se realiza en servicios y excepciones de dominio; no hay capa de validación con anotaciones externas. |
-| Authentication / Authorization | No existe un middleware de seguridad HTTP; el backend actual utiliza `userId` como identificador implícito en query params. |
+| Repositories / Persistence | Gestionar acceso a MongoDB vía Spring Data; queries custom con `MongoTemplate` cuando hace falta. |
+| Middlewares | Filter de JWT (`JwtAuthenticationFilter`) + handler global de errores (`GlobalExceptionAdvice`). |
+| Validation | Bean Validation (`@Valid` en controllers, `@NotBlank`, `@Min`, `@Max` en DTOs) + validaciones de invariantes de dominio dentro de entities/services. |
+| Authentication / Authorization | JWT stateless: el filter valida el header `Authorization: Bearer <token>` e inyecta `userId` y `role` como request attributes para que los controladores los lean con `@RequestAttribute`. |
 
 # Autenticación y autorización
 
@@ -53,45 +53,47 @@ TODOs:
 - Restringir orígenes CORS en `CorsConfig` (eliminar `*` en producción).
 - Reemplazar `admin.password` por `admin.password-hash` y documentar cómo generar el hash (BCrypt).
 - Implementar revocación de tokens o lista negra si se requiere logout efectivo.
-- Añadir comprobaciones de rol en endpoints administrativos (p. ej. `@PreAuthorize` o validaciones explícitas usando `role`).
+- Añadir comprobaciones de rol en endpoints administrativos (p. ej. validaciones explícitas usando `role`).
 - Guardar `jwt.secret` en un secret manager o variables de entorno seguras.
 
 # Manejo de errores
 
 La estrategia de errores es:
 
-- `CustomException` es la superclase del dominio.
-- Hay subclases concretas como `BadInputException`, `ConflictException`, `NotFoundException`, `UnauthorizedException`, `UserNotFoundException`.
-- `GlobalExceptionAdvice` intercepta `CustomException` y devuelve el mensaje con el `HttpStatus` específico.
-- Cualquier excepción no controlada cae en el handler genérico y devuelve `500 Error inesperado`.
+- `CustomException` es la superclase del dominio. Cada subclase fija su `HttpStatus`.
+- Subclases concretas en uso: `BadInputException`, `ConflictException`, `NotFoundException`, `UnauthorizedException`, `ForbiddenException`, `UnprocessableException`, `UserNotFoundException`, `MissingCardException`, `InsufficientCardException`, `NoAvailableSlotsException`, `AuctionClosedException`, `OfferNotFoundException`, `OfferAlreadyProcessedException`, `OfferAlreadyRejectedException`, `ProposalNotInPublicationException`
+- `GlobalExceptionAdvice` intercepta `CustomException` y devuelve el mensaje con el `HttpStatus` específico (envuelto en `ApiError`)
+- `MethodArgumentNotValidException` (validaciones de `@Valid` en el body) se mapea a `400` con un mapa de errores por campo
+- Cualquier excepción no controlada cae en el handler genérico y devuelve `500 Error inesperado`
 
-La capa de controller no maneja errores específicos; confía en el `RestControllerAdvice` global.
+La capa de controller no maneja errores específicos; confía en el `RestControllerAdvice` global
 
 # Configuración e infraestructura
 
-La configuración está centralizada en `application.properties`.
+La configuración está centralizada en `application.properties` y se sobreescribe vía variables de entorno:
 
-- `spring.datasource.url=jdbc:h2:mem:coleccionista_db` — base de datos en memoria para desarrollo y pruebas.
-- `spring.h2.console.path=/h2-console` — consola de H2 habilitada.
-- `spring.jpa.hibernate.ddl-auto=update` — esquema ajustado automáticamente.
-- `spring.jpa.show-sql=true` — SQL impreso en logs para depuración.
+- `spring.data.mongodb.uri=${SPRING_DATA_MONGODB_URI:mongodb://localhost:27018/tacs_db}` — conexión a MongoDB (host externo levantado por Docker Compose)
+- `spring.data.mongodb.database=${MONGO_DATABASE:tacs_db}` — base por defecto
+- `jwt.secret=${JWT_SECRET:...}` — secret para firmar JWTs (con default de dev, hay TODO de moverlo a secret manager)
+- `jwt.expiration=${JWT_EXPIRATION:31536000000}` — tiempo de vida del token en ms
+- `admin.email=${ADMIN_EMAIL:admin@tacs.local}` / `admin.password=${ADMIN_PASSWORD:}` — credenciales del admin login
+- `server.error.include-message=always` — permite que el mensaje de las excepciones llegue al cliente
 
-No hay variables de secreto externas definidas en el proyecto actual.
+CORS está habilitado vía `CorsConfig` con `*` en todos los orígenes/headers/métodos (TODO: restringir en producción)
 
-No hay configuración CORS en el backend actual.
-
-Logging se maneja con la configuración estándar de Spring Boot.
+Logging se maneja con la configuración estándar de Spring Boot. El nivel de `org.springframework.data.mongodb` está en `DEBUG` para facilitar la depuración de queries
 
 # Testing
 
-```TODO```
+Suite de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` apuntando a una base Mongo separada (`tacs_test_db` en `localhost:27018`). El catálogo de figuritas se siembra desde `src/test/resources/catalog.json` en el `@BeforeEach` y se limpian todas las colecciones entre tests para garantizar aislamiento
+
+`IntegrationTestBase` provee helpers comunes (registro/login, agregar a la colección, publicar, proponer, aceptar, etc.) para evitar duplicación entre suites
 
 # Rutas de la API (Controladores)
 
 Notas:
 - Rutas y comportamientos extraídos de los controladores en `src/main/java/com/tacs/tp1c2026/controllers`.
-- "Autenticación requerida" marca endpoints que dependen de un `@RequestAttribute("userId")` (es decir, el controlador espera que esté presente el id de usuario autenticado).
-- Los nombres de DTO/clases se muestran tal como aparecen en las firmas de los métodos.
+- "Autenticación requerida" marca endpoints que dependen de un `@RequestAttribute("userId")` (el filter JWT igualmente intercepta TODAS las rutas excepto las `/auth/...` públicas)
 
 ---
 
@@ -102,7 +104,7 @@ Notas:
 | `/auth/login` | POST | Inicio de sesión de usuario | No | Body: `LoginDTO` (`@Valid`) | `200 OK` → `LoginResponseDto` |
 | `/auth/register` | POST | Registrar nuevo usuario | No | Body: `RegisterDTO` (`@Valid`) | `201 Created` → `UserDto` |
 | `/auth/admin/login` | POST | Inicio de sesión de admin | No | Body: `LoginDTO` (`@Valid`) | `200 OK` → `LoginResponseDto` |
-| `/auth/logout` | POST | Logout (endpoint sin estado) | No aplicado en el controlador | Ninguno | `200 OK` → cuerpo vacío |
+| `/auth/logout` | POST | Logout (no-op del lado del server, JWT stateless) | No aplicado en el controlador | Ninguno | `200 OK` → cuerpo vacío |
 
 ---
 

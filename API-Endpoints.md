@@ -1,4 +1,4 @@
-# API Endpoints — Entrega_2 + actualizaciones post-entrega
+# API Endpoints — Status tag Entrega_2 + actualizaciones post-entrega
 
 En esta página detallamos el estado de los controllers al momento de la Entrega 2 (tag `Entrega_2`)
 Al final del documento hay una sección con los cambios post-entrega que ya viven fuera de master (y serán mergeados a la brevedad), para que quede registrado qué se estuvo actualizando/corrigiendo
@@ -148,6 +148,20 @@ El campo `private Double rating = null` existe en `User.java`, pero ningún cód
 Plan a futuro:
 1. En `addFeedback`, después de `leaveFeedback`, identificar al recipient (el otro lado del exchange), recalcular su rating como promedio de todos los scores recibidos en sus exchanges, y persistir
 2. Una vez resuelto, en `AuctionOffer` agregar `bidderRating` como snapshot (mismo patrón que `bidderId`/`bidderName`) para evitar hidratar el `User` al consultar el detalle de la subasta
+
+---
+
+### Cobertura de tests acotada en la entrega
+
+En el tag `Entrega_2` teníamos aprox 36 tests centrados principalmente en los happy paths de cada controller. Post-entrega ampliamos esa cobertura para incluir casos borde, validaciones de input y los flows bilaterales completos (aceptación de propuesta con transferencia, cierre de subasta con/sin ofertas, liberación de commits en cancelaciones, etc.)
+
+Armamos un `IntegrationTestBase` para evitar duplicación entre suites (registrar usuarios, loguear, inicializar el catálogo, helpers de publish/propose/accept). Y con eso sumamos alrededor de 56 tests nuevos, llevando el total a **92 tests** funcionando
+
+- **Clases nuevas**: `CardsTests` (5) y `UsersTests` (15)
+- **Crecimiento de existentes**: ProposalTests (+13), PublicationTests (+11), ExchangeTests (+9), AuctionTests (+6)
+- **Cobertura de los flows que cambiaron post-entrega**: 6 tests nuevos en `AuctionTests` que verifican el accept manual, el cierre por cron con y sin ofertas, el reject de una oferta, el `/best` que no cierra la subasta, la creación del Exchange con origin `SUBASTA` y el incremento de `exchangesAmount` en publisher y winner
+
+Falta todavía sumar cobertura para el cálculo del `User.rating` (cuando lo implementemos) y para algunos casos borde de validaciones de input
 
 ---
 

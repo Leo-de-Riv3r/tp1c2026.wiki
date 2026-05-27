@@ -9,7 +9,11 @@ Identificamos como documentos de MongoDB las siguientes entidades:
 - **`proposals`** — propuestas de intercambio sobre publicaciones.
 - **`exchanges`** — registro histórico de intercambios concretados.
 
-Adicionalmente identificamos otras entidades como **alerts**, **suscriptions** y **estadísticas** que **todavía están pendientes de definición** — no decidimos aún cómo se van a modelar en MongoDB (qué se embebe en otros documentos, qué va como colección propia, qué TTL aplicaría a las alertas, etc.). Las vamos a documentar en sus propias secciones a medida que cerremos cada modelo.
+Adicionalmente:
+
+- **`notifications`** — colección propia desde Entrega 3. Reemplaza a lo que originalmente identificamos como "alerts". Documentada más abajo.
+- **`suscriptions`** sigue pendiente — pensábamos centralizar el "me interesa" de subastas/publicaciones/usuarios bajo un único modelo, pero por ahora cada entidad maneja su propio array (ej: `Auction.interestedUsers`).
+- **`estadísticas`** no es colección propia — se resuelve con aggregations sobre las colecciones existentes (`exchanges`, `missingCards`, etc.) desde el `StatisticsController`.
 
 ## `users`
 
@@ -18,10 +22,12 @@ Cada usuario es un documento con sus datos básicos (nombre, email, etc.) más d
 ```json
 {
   "_id": "68abc123def456",
+  "version": 0,
   "name": "Pepe Argento",
   "email": "pepe@test.com",
   "passwordHash": "$2a$10$...",
   "avatarId": "avatar_1",
+  "role": "USER",
   "rating": 4.2,
   "exchangesAmount": 3,
   "lastLogin": "2026-04-20T10:00:00",
@@ -51,18 +57,34 @@ Cada usuario es un documento con sus datos básicos (nombre, email, etc.) más d
       "addedAt": "2026-04-01"
     }
   ],
-  "suggestions": [],
-  "alerts": [],
+  "suggestions": [
+    {
+      "sourceType": "PUBLICATION",
+      "sourceId": "pub_001",
+      "cardId": "card_088",
+      "cardNumber": 88,
+      "cardDescription": "Kylian Mbappé - Francia",
+      "cardCountry": "Francia",
+      "cardTeam": "Real Madrid",
+      "cardCategory": "LEGENDARIO",
+      "publisherUserId": "68def456abc123",
+      "publisherName": "Moni Argento",
+      "publisherAvatarId": "avatar_2",
+      "generatedAt": "2026-04-20T10:00:00"
+    }
+  ],
   "vectorProfile": {}
 }
 ```
 
-#### Por qué embeber `collection` y `missingCards`
+#### Por qué embeber `collection`, `missingCards` y `suggestions`
 
-Las figuritas que un usuario tiene en su colección y las que registra como faltantes:
+Las figuritas que un usuario tiene en su colección, las que registra como faltantes y las sugerencias precomputadas que recibe:
 
 - **No tienen identidad fuera del usuario.** Nunca se consultan sin saber a qué usuario pertenecen, a diferencia de las subastas, que sí se buscan por estado, por categoría, etc.
-- **Tamaño acotado.** Entre las dos, una figurita ocupa exactamente un slot — no puede estar en la colección y como faltante a la vez. El tope total está dado por el catálogo (~500 figuritas), muy por debajo del límite de 16 MB de un documento de Mongo.
+- **Tamaño acotado.**
+  - Entre `collection` y `missingCards`: una figurita ocupa exactamente un slot — no puede estar en la colección y como faltante a la vez. El tope total está dado por el catálogo (~500 figuritas), muy por debajo del límite de 16 MB de un documento de Mongo.
+  - `suggestions`: la generación está **capeada a 10 por usuario** (`maxSuggestionsPerUser` en `ProfileService`). El cron las recalcula completas en cada corrida, no se acumulan. Crecimiento garantizado.
 - **Se leen siempre con el usuario.** El uso es desde el perfil. Querer leer la colección sin leer el usuario no tiene sentido en nuestro caso de uso, y como en Mongo no hay `JOIN`, separarlas en otra colección obligaría a hacer múltiples queries por cada visita al perfil.
 
 #### Por qué NO embeber publicaciones, intercambios, subastas ni propuestas
@@ -95,6 +117,22 @@ Una versión anterior del modelo tenía `tipoParticipacion` como atributo de cad
 
 El `passwordHash` se persiste pero el DTO de respuesta (`UserDto`) lo excluye explícitamente. Las contraseñas no salen del backend.
 
+#### `role` para distinguir usuario y admin
+
+Desde Entrega 3 el admin **es un `User` más en Mongo** con `role: ADMIN` (sembrado en `seed.js`). No hay endpoint de login separado: `POST /api/auth/login` valida cualquier credencial contra la colección `users` y emite un JWT con el claim `role` correspondiente. El FE decodifica el claim para decidir UI.
+
+Esto reemplaza al esquema anterior donde el admin se validaba contra variables `ADMIN_EMAIL`/`ADMIN_PASSWORD` del `.env` con un user sintético sin documento real.
+
+#### `version` para optimistic locking
+
+El campo `@Version private Long version` es necesario porque desde Entrega 3 Mongo corre como **replica set** y la app usa `@Transactional` para operaciones multi-documento (aceptar propuesta, cerrar subasta, etc.).
+
+Sin optimistic locking, dos transacciones concurrentes sobre el mismo `User` (por ejemplo, dos `placeBid` en simultáneo del mismo bidder) podrían pisarse mutuamente. Spring Data Mongo verifica que `version` no haya cambiado al hacer `save()`; si cambió, lanza `OptimisticLockingFailureException` y el `@Retryable` de los services reintenta hasta 3 veces con backoff. Si igual sigue chocando, el handler global devuelve 409 al cliente.
+
+Mismo patrón aplica a `TradePublication` y `Auction` (las otras dos entidades con operaciones concurrentes frecuentes). El `version` arranca en `0` y Mongo lo incrementa automáticamente en cada save exitoso.
+
+> **Migración de datos pre-existentes**: documentos creados antes del agregado de `@Version` se hidratan con `version = null` y Spring los trata como entities nuevas en el siguiente save, disparando `DuplicateKeyException`. El `seed.js` corre al final un backfill idempotente que setea `version = 0` en docs sin el campo.
+
 #### Fecha en `missingCards`: `addedAt`
 
 Cada subdocumento de `missingCards` incluye un campo `addedAt` con la fecha en que el usuario marcó esa figurita como faltante. Surgió a partir de una sugerencia del profe (Juani) en las correcciones para habilitar varios casos de uso:
@@ -105,7 +143,9 @@ Cada subdocumento de `missingCards` incluye un campo `addedAt` con la fecha en q
 
 #### Campos en evolución
 
-`suggestions`, `alerts` y `vectorProfile` aparecen como parte del documento pero su modelo definitivo todavía se está discutiendo. **El código puede no reflejar exactamente lo que se documenta acá** mientras estemos en esa etapa. A medida que cerremos cada uno los vamos a documentar en sus propias secciones.
+`vectorProfile` aparece en el documento pero su modelo definitivo todavía se está discutiendo. Hoy es un `Profile` interno que indexa cardIds de `collection` y `missingCards` para acelerar el matching del cron de sugerencias. **El código puede no reflejar exactamente lo que se documenta acá** mientras estemos en esa etapa.
+
+`suggestions` quedó cerrado en Entrega 3 con el shape de `Suggestion` (sourceType + sourceId + snapshot de la card y del publisher). El campo `alerts` que figuraba en versiones previas del modelo se removió: las notifications pasaron a colección propia ([más abajo](#notifications)).
 
 ## `cards`
 
@@ -371,10 +411,10 @@ Cada intercambio es el registro histórico de una operación concretada entre do
     "name": "Moni Argento",
     "avatarId": "avatar_2"
   },
-  "figuritasDeA": [
+  "cardsFromA": [
     { "cardId": "card_042", "number": 42, "description": "Lionel Messi - Argentina", "country": "Argentina", "team": "Inter Miami", "category": "LEGENDARIO" }
   ],
-  "figuritasDeB": [
+  "cardsFromB": [
     { "cardId": "card_088", "number": 88, "description": "Kylian Mbappé - Francia", "country": "Francia", "team": "Real Madrid", "category": "LEGENDARIO" }
   ],
   "status": "CONCRETADO",
@@ -401,7 +441,7 @@ Cada intercambio nace de una propuesta aceptada o de una subasta adjudicada. El 
 Aun siendo un registro histórico, el intercambio guarda copia desnormalizada de los datos mínimos para que sea legible sin joins:
 
 - `userA` y `userB`: snapshot con `userId`, `name` y `avatarId`. **No incluimos `rating`** porque cambia con el tiempo y queremos que el snapshot histórico no se desactualice — el rating se busca del documento de usuario actual si hace falta.
-- `figuritasDeA` y `figuritasDeB`: lo que cada parte cedió, con los campos del catálogo desnormalizados (`number`, `description`, `country`, `team`, `category`).
+- `cardsFromA` y `cardsFromB`: lo que cada parte cedió, con los campos del catálogo desnormalizados (`number`, `description`, `country`, `team`, `category`).
 
 Con esto, listar los intercambios de un usuario se hace con una sola query a `exchanges` — no hace falta ir a `users` ni a `cards` para renderizar la vista.
 
@@ -430,3 +470,94 @@ Decidimos embeberlos en lugar de tener una colección `feedbacks` aparte:
 - No tenemos un caso de uso donde haga falta consultar feedbacks fuera del contexto del intercambio.
 
 El `rating` precalculado en el documento del usuario (descrito en la sección `users`) se actualiza al insertarse cada feedback nuevo. Esto permite mostrar el rating en el perfil sin correr una aggregation sobre todos los intercambios del usuario en cada visita.
+
+### `notifications`
+
+Cada notification es un mensaje persistente dirigido a un usuario, generado por el backend a partir de un evento del sistema (una card que el usuario buscaba apareció en una publicación/subasta, una subasta a la que se suscribió está por cerrar, etc.). Las consume el FE en la pantalla de notificaciones y se marcan como leídas cuando el usuario las abre.
+
+```json
+{
+  "_id": "notif_001",
+  "receiverId": "68abc123def456",
+  "type": "AUCTION_ENDING_SOON",
+  "status": "UNREAD",
+  "referenceId": "sub_001",
+  "message": null,
+  "creationDate": "2026-04-01T08:00:00"
+}
+```
+
+#### Por qué colección propia y no embebida en `users`
+
+Las notifications de un usuario podrían modelarse como subdocumentos en `users.notifications`, pero descartamos ese enfoque:
+
+- **Volumen no acotado.** Un usuario activo puede recibir muchas notifications a lo largo del tiempo. Embeberlas crecería sin tope dentro del documento del usuario y abriría el riesgo de exceder los 16 MB de Mongo. Las soluciones típicas (capear por cantidad, TTL, etc.) las terminamos asumiendo igual del lado de la colección propia.
+- **Generación por eventos asincrónicos.** Las notifications nacen de eventos disparados por otros services (`CardAvailableEvent` desde `PublicationService` / `AuctionService`) y de un cron (`AuctionNotificationGenerator.checkEndingAuctions`). Tenerlas como entidad de primera clase permite que el `NotificationService` las cree con un simple `notificationRepository.save(...)` sin tener que cargar el documento del usuario receptor.
+- **Query natural por receptor + estado.** Las consultas son `notifications del user X en estado UNREAD` o `todas las notifications del user X`. Se resuelven directo con un filtro sobre la colección sin levantar el documento del user.
+
+#### `referenceId` — link al recurso que la disparó
+
+Cada notification apunta al recurso que la originó vía `referenceId`. La interpretación depende del `type`:
+
+- `WANTED_CARD_AVAILABLE_IN_PUBLICATION` / `WANTED_CARD_AVAILABLE_IN_AUCTION` → `referenceId` es el id de la publication/auction donde apareció la card.
+- `AUCTION_ENDING_SOON` → `referenceId` es el id de la auction que está por cerrar.
+
+El FE puede usar el `type` + `referenceId` para construir un link clickeable directo al recurso correspondiente.
+
+#### `message` nullable
+
+El backend no genera mensajes pre-armados: hoy `message` queda en `null` para todas las notifications y el FE arma el copy a partir del `type` + `referenceId` (resolver el nombre de la card / publicación / subasta). Dejamos el campo en el modelo por si en el futuro queremos persistir mensajes custom (notifications administrativas, mensajes del sistema, etc.) — esos sí necesitarían texto literal.
+
+#### Estados (`NotificationStatus`)
+
+`UNREAD` / `READ`.
+
+- `UNREAD`: estado inicial al crearse. Cuenta para el badge del header del FE.
+- `READ`: marcada como leída por el usuario, vía `PUT /api/users/{userId}/notifications/read` (marca todas las del user a la vez).
+
+No hay estado "borrada": una vez leída se sigue mostrando en el listado completo. Borrado/archivado queda como decisión futura si el volumen lo justifica.
+
+#### Cómo se generan
+
+Dos caminos:
+
+- **`NotificationService.handleCardAvailableEvent`** (event listener `@Async`): se dispara cuando se crea una publication o auction nueva. Levanta los users que tienen la card como missing (`userRepository.findUsersSeekingCard`, que ya excluye admin) y crea una notification para cada uno.
+- **`AuctionNotificationGenerator.checkEndingAuctions`** (cron): cada cierto intervalo busca auctions activas cuyo `closeDate` cae en las próximas 2 horas y crea una notification por cada user en `auction.interestedUsers`.
+
+#### Tipos (`NotificationType`)
+
+Hoy:
+
+- `WANTED_CARD_AVAILABLE_IN_PUBLICATION` — una card que el user buscaba apareció en una publication.
+- `WANTED_CARD_AVAILABLE_IN_AUCTION` — idem en una auction.
+- `AUCTION_ENDING_SOON` — una auction a la que el user se suscribió como `interested` está por cerrar.
+
+Sumar nuevos tipos requiere agregar el valor al enum + un trigger (event listener o cron). No hay schema migration necesario.
+
+## Pendiente: modelo de `suscriptions`
+
+Hoy el "me interesa este recurso" del usuario está fragmentado en cada entidad:
+
+- `Auction.interestedUsers` — array embebido de `User` en cada subasta. Lo popula `POST /api/auctions/{id}/interested` y lo consume el cron `AuctionNotificationGenerator` para mandar la notification de "subasta por cerrar".
+- Para `publications` y `users` no hay equivalente — si en el futuro el FE quiere "seguir a este publicante" o "avisame si esta publi cambia", no existe el modelo.
+
+**Plan a futuro**: centralizar en una colección `suscriptions` con shape genérico:
+
+```json
+{
+  "_id": "sub_xxx",
+  "userId": "68abc123def456",
+  "resourceType": "AUCTION" | "PUBLICATION" | "USER",
+  "resourceId": "sub_001",
+  "createdAt": "2026-04-01T10:00:00"
+}
+```
+
+Razones para hacerlo:
+
+- **Modelo único** para "me interesa X" en lugar de duplicar el patrón en cada entidad nueva (cada recurso suscribible requiere agregar su propio array y los endpoints `/interested`).
+- **Query natural por usuario**: "todas las suscripciones de Pepe" sale con un filtro sobre la colección. Hoy, para listar "las subastas que Pepe sigue" hay que recorrer todas las subastas filtrando por `interestedUsers`.
+- **Habilita nuevos tipos sin schema migration**: para sumar "suscribirse a un user" (recibir notifications cuando publica algo nuevo) solo se agrega un valor al enum `resourceType` — no requiere tocar entities existentes.
+- **Centraliza la lógica de notifications**: el `NotificationService` consultaría una sola colección en lugar de levantar `Auction.interestedUsers` (y, eventualmente, `Publication.interestedUsers`, `User.followers`, etc.).
+
+**Por qué no se hizo en Entrega 3**: el único caso de uso vivo (notification de subasta por cerrar) se cubre con `Auction.interestedUsers`. Migrar requiere endpoints nuevos (`POST /api/suscriptions`, `DELETE /api/suscriptions/{id}`, `GET /api/users/{id}/suscriptions`) y tocar el cron. Queda como refactor para cuando aparezca el segundo o tercer caso de uso ("seguir publicación", "seguir usuario").

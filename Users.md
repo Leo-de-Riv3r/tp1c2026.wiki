@@ -139,6 +139,8 @@ Generada por el cron `SuggestionGenerator` (capeada a 10 por usuario, se recalcu
 
 Solo expone datos públicos (card + publisher); la colección privada del otro usuario no se filtra. El flujo UX desde el FE es navegar a esa publicación/subasta y proponer/ofertar como en la búsqueda.
 
+> 🐛 **Bug conocido (detectado post-entrega).** El cron arma los candidatos a partir de la colección de **grupos de perfil**; si está **vacía** (como pasa en cloud, donde nada la inicializa), `updateSuggestionsForUsers` genera una lista vacía para cada usuario y, como **recalcula completo**, **borra las sugerencias existentes** en la siguiente corrida. El fix (un guard `if (groups.isEmpty()) return;` + bootstrap de grupos al arranque) se deploya en la versión web; el código del tag `Entrega_4` queda fiel a lo entregado. Ver [Entrega 4](Entrega-4).
+
 ### `UserNotification` (embebida)
 
 Las notifications **de un usuario** se embeben en su documento (tope `MAX_NOTIFICATIONS = 20`, con desalojo FIFO que prioriza descartar las ya leídas). Es una **tagged-union**:

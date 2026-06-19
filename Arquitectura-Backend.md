@@ -1,147 +1,145 @@
-# Stack tecnológico
+# Arquitectura
+
+Decisiones de diseño y estructura transversal del backend. El detalle de cada recurso — sus endpoints HTTP **y** cómo se persiste — vive en su propia página ([Auth](Auth), [Users](Users), [Auctions](Auctions), etc.). Las convenciones de API compartidas están en [Convenciones de la API](API-Convenciones) y la visión general del modelo (mapa de colecciones y criterios de embedding) en [Modelo de datos](Modelo-de-datos).
+
+## Stack tecnológico
 
 | Tecnología | Versión | Por qué |
 | -- | -- | -- |
 | Java | 21 | Runtime y target de compilación del proyecto Maven |
-| Spring Boot | 4.0.5 | Framework principal: arranque, controladores REST, DI, scheduling, transacciones |
+| Spring Boot | 4.0.5 | Framework principal: arranque, controladores REST, DI, scheduling, transacciones, cache |
 | Spring WebMVC | (starter) | API HTTP con `@RestController`, `ResponseEntity`, `@RequestMapping` |
-| Spring Data MongoDB | (starter) | Persistencia declarativa sobre MongoDB con `MongoRepository` + `MongoTemplate` para queries custom |
-| MongoDB | 7 | Base NoSQL principal. Corre como **replica set** (`--replSet rs0`) para soportar transacciones multi-documento. Conexión vía `?directConnection=true` |
-| spring-retry | 2.0.11 | `@Retryable` en operaciones críticas para mitigar conflictos de optimistic locking (`OptimisticLockingFailureException` + `DataIntegrityViolationException` por WriteConflicts de Mongo) |
+| Spring Data MongoDB | (starter) | Persistencia declarativa con `MongoRepository` + `MongoTemplate` para queries custom |
+| MongoDB | 7.0 | Base NoSQL principal (imagen `mongo:7.0`). Corre como **replica set** (`--replSet rs0`) para soportar transacciones multi-documento |
+| spring-retry | 2.0.11 | `@Retryable` en operaciones críticas para mitigar conflictos de optimistic locking |
 | spring-aspects | (starter) | Soporte AOP requerido por `spring-retry` |
-| jjwt | 0.12.6 | Generación y validación de JWTs (`jjwt-api`, `jjwt-impl`, `jjwt-jackson`) |
 | spring-security-crypto | (starter) | BCrypt para hashear passwords |
+| jjwt | 0.12.6 | **Legacy**: la emisión de tokens migró a sesiones server-side; quedan utilidades de parse/validación que usan los tests |
 | Hibernate Validator (Jakarta Validation) | (via `spring-boot-starter-validation`) | `@Valid`, `@NotBlank`, `@Min`, `@Max`, `@Size` en DTOs |
-| Lombok | (optional) | Reduce boilerplate en entidades y DTOs (`@Getter`, `@AllArgsConstructor`, `@Builder`) |
-| Spring Boot Test + MockMvc | test | Tests de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` apuntando a una base Mongo aparte (`tacs_test_db`) |
-| Documentación de API | manual | No hay Swagger/OpenAPI. La doc viva está en la wiki ([api.md](api.md)) |
+| Lombok | (optional) | Reduce boilerplate en entidades y DTOs |
+| Spring Boot Test + MockMvc | test | Tests de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` contra una base Mongo aparte |
 
-# Estructura general
+No hay Swagger/OpenAPI: la documentación viva del contrato son las páginas de [API](API-Convenciones).
 
-- `controllers` — controladores REST por dominio: `AuthController`, `UsersController`, `CardsController`, `PublicationsController`, `ProposalsController`, `AuctionsController`, `ExchangesController`, `StatisticsController`. Reciben HTTP, delegan a servicios.
-- `services` — lógica de negocio y reglas de dominio. Cada servicio encapsula un flujo de uso: `AuthService`, `UserService`, `CardService`, `PublicationService`, `ProposalService`, `AuctionService`, `ExchangeService`, `NotificationService`, `StatisticsService`, `ProfileService`.
-- `repositories` — interfaces Spring Data MongoDB que representan la frontera de persistencia, más implementaciones custom en `repositories/impl` para queries con `MongoTemplate`.
-- `entities` — documentos Mongo del modelo del dominio (`User`, `Card`, `TradePublication`, `TradeProposal`, `Auction`, `Exchange`, `Notification`) con subdocumentos embebidos (`CollectionCard`, `MissingCard`, `AuctionOffer`, `Feedback`, `Suggestion`), además de DTOs de entrada/salida bajo `entities/dto`.
-- `exceptions` — errores de dominio (`CustomException` + subclases) y `GlobalExceptionAdvice` que normaliza respuestas HTTP a `ApiError`.
-- `config` — infraestructura cross-cutting:
-  - `JwtAuthenticationFilter` valida el header `Authorization: Bearer <token>` e inyecta `userId` y `role` como request attributes.
-  - `RequiresRole` — anotación de método para gatear endpoints por rol.
-  - `RoleInterceptor` — interceptor Spring que aplica `@RequiresRole` y bloquea con `403` si no se cumple.
-  - `WebConfig` — aplica el prefijo `/api` globalmente a todos los `@RestController` (en lugar de repetir `@RequestMapping("/api/...")` en cada controller) y registra el `RoleInterceptor`.
-- `scheduled` — tareas periódicas:
-  - `SuggestionGenerator` — regenera sugerencias de intercambio para todos los users.
-  - `AuctionCloser` — cierra subastas vencidas (acepta `bestOffer` o cancela si no hay ofertas).
-  - `AuctionNotificationGenerator` — genera notifications a usuarios `interestedUsers` de subastas que cierran en las próximas 2hs.
-- `seed` — `seed.js` con catálogo de 500 figuritas + usuarios de prueba (Pepe, Moni, admin, Dardo), idempotente. Lo corre el servicio `mongo-seed` del compose.
-- `resources` — `application.properties` con conexión a MongoDB y JWT.
+## Organización del código
 
-La organización está orientada al dominio: cada carpeta agrupa una capa relevante para el flujo de negocio, no filtros por tipo de archivo aislados del dominio.
+La estructura está orientada al dominio: cada carpeta agrupa una capa relevante para el flujo de negocio.
 
-# Capas principales
+- **`controllers`** — controladores REST por dominio: `AuthController`, `UsersController`, `CardsController`, `PublicationsController`, `ProposalsController`, `AuctionsController`, `ExchangesController` y los controllers admin (`AdminStatsController`, `AdminSettingsController`, `AdminBroadcastController`). Reciben HTTP y delegan a servicios. No hay `SuggestionsController` ni `NotificationsController`: las sugerencias y las notifications son del usuario y se sirven desde `UsersController` (`/users/{id}/suggestions`, `/users/{id}/notifications`).
+- **`services`** — lógica de negocio y reglas de dominio. Cada servicio encapsula un flujo: `AuthService`, `SessionService`, `UserService`, `CardService`, `PublicationService`, `ProposalService`, `AuctionService`, `ExchangeService`, `NotificationService`, `StatisticsService`, `ProfileService`.
+- **`repositories`** — interfaces Spring Data MongoDB, más implementaciones custom en `repositories/impl` para queries con `MongoTemplate`.
+- **`entities`** — documentos Mongo del dominio (`User`, `Card`, `TradePublication`, `TradeProposal`, `Auction`, `Exchange`, `Session`) con subdocumentos embebidos (`CollectionCard`, `MissingCard`, `Suggestion`, `UserNotification`, `AuctionOffer`, `Feedback`), más DTOs bajo `entities/dto`.
+- **`exceptions`** — errores de dominio (`CustomException` + subclases) y `GlobalExceptionAdvice` que normaliza respuestas a `ApiError`.
+- **`config`** — infraestructura cross-cutting (filtro de auth, interceptors de autorización, registro MVC, cache). Detalle abajo.
+- **`scheduled`** — tareas periódicas: `AuctionCloser` (cierra subastas vencidas), `SuggestionGenerator` (regenera sugerencias de intercambio), `AuctionNotificationGenerator` (notifica a los interesados en subastas que cierran pronto) y `StatsSnapshotGenerator` (snapshots diarios para las curvas del dashboard admin).
+- **`seed`** — `seed.js` (catálogo + usuarios de prueba, idempotente) y `seed_full.js` (actividad de demo). Los corren los servicios `mongo-seed` / `mongo-seed-full` del compose.
+
+### Capas
 
 | Capa | Responsabilidad |
 | -- | -- |
-| Routes | Exponer rutas HTTP y mapear parámetros, query y body hacia controladores. |
-| Controllers | Transformar la entrada HTTP a llamadas de servicio, devolver DTOs y mensajes planos; no contienen reglas de negocio. |
-| Services | Implementar reglas de negocio, validaciones de dominio y orquestar repositorios/entidades. |
-| Repositories / Persistence | Gestionar acceso a MongoDB vía Spring Data; queries custom con `MongoTemplate` cuando hace falta. |
-| Middlewares | Filter de JWT (`JwtAuthenticationFilter`) + handler global de errores (`GlobalExceptionAdvice`). |
-| Validation | Bean Validation (`@Valid` en controllers, `@NotBlank`, `@Min`, `@Max` en DTOs) + validaciones de invariantes de dominio dentro de entities/services. |
-| Authentication / Authorization | JWT stateless: el filter valida el header `Authorization: Bearer <token>` e inyecta `userId` y `role` como request attributes para que los controladores los lean con `@RequestAttribute`. |
+| Controllers | Transformar la entrada HTTP a llamadas de servicio y devolver DTOs; no contienen reglas de negocio. |
+| Services | Reglas de negocio, validaciones de dominio, orquestación de repositorios/entidades, transaccionalidad. |
+| Repositories | Acceso a MongoDB vía Spring Data; queries custom con `MongoTemplate` cuando hace falta. |
+| Infra (`config`) | Filtro de sesión, interceptors de autorización, prefijo `/api`, cache, escritura uniforme de `ApiError`. |
+| Validation | Bean Validation en controllers/DTOs + invariantes de dominio dentro de entities/services. |
 
-# Autenticación y autorización
+`WebConfig` aplica el prefijo `/api` globalmente a todos los `@RestController` (vía `configurePathMatch`) en lugar de repetirlo en cada controller, y registra los tres interceptors de autorización.
 
-**Login único** en `POST /api/auth/login` (`AuthController` → `AuthService`): valida credenciales contra Mongo, emite un JWT con `subject=userId` y claims `email` + `role`. El shape del response (`LoginResponseDto`) es idéntico tanto para usuarios USER como ADMIN — la diferencia está en el claim `role` del token. Los tokens se firman con `jwt.secret` y expiran según `jwt.expiration`.
+### Modelo de dominio: entidades ricas
 
-**No existe** un endpoint `/auth/admin/login` separado. El admin es un `User` más en Mongo con `role: ADMIN` (se siembra en `seed.js`). Esto elimina la necesidad de almacenar dos tokens distintos del lado del cliente.
+Para mutar el estado de un recurso hay dos enfoques posibles: el **anémico** (la entidad es solo datos y el service hace todas las mutaciones) y el de **dominio rico** (la entidad encapsula sus propias transiciones e invariantes). Los **combinamos**:
 
-**Filtro `JwtAuthenticationFilter`** intercepta toda request, valida el header `Authorization: Bearer <token>` (omite `OPTIONS` y rutas públicas) y, si el token es válido, coloca `request.setAttribute("userId", ...)` y `request.setAttribute("role", ...)` para que los controladores los lean con `@RequestAttribute("userId")`.
+- **La entidad es dueña de sus invariantes locales.** Las reglas que solo dependen del estado interno de un documento viven como métodos de la entidad, no del service. Ejemplos en `User`: `addToCollection` (incrementa o crea la entry y limpia la card de `missingCards` para mantener la invariante "una card no está en colección y como faltante a la vez"), `releaseAndDecrement` (libera el `compromisedCount` y descuenta `quantity` tras un trade), `receiveNotification` (encola con tope y desalojo FIFO). El `CollectionCard` maneja su propio `compromise`/`release`/`decrement`.
+- **El service orquesta lo cross-entidad.** Lo que toca varios documentos a la vez (aceptar propuesta = transferir cards entre dos users + actualizar la publication + crear el Exchange), la transaccionalidad (`@Transactional`), los retries y la persistencia (`save`) viven en el service.
 
-**Autorización por rol**: anotación `@RequiresRole("ADMIN")` aplicable a métodos de controller; el `RoleInterceptor` la verifica contra el claim `role` del JWT y devuelve `403 Forbidden` si no se cumple. Hoy se aplica en `GET /api/users` y `GET /api/statistics/most-wanted-cards`.
+El criterio: si una regla se puede responder mirando un solo documento, va en la entidad — así no se duplica ni se olvida cuando aparece un flujo nuevo que toca ese recurso. Si necesita coordinar varios, va en el service.
 
-**Endpoints públicos** (no requieren JWT): `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/logout`.
+El profe nos había marcado el riesgo simétrico de los campos derivados precalculados (como `rating` o `exchangesAmount`): al estar guardados en vez de calcularse en lectura, hay que acordarse de actualizarlos cada vez que se suma una operación que los afecte. Parte de por qué centralizamos las mutaciones de cada recurso en su entidad es justamente eso — que un olvido no derive en un campo desactualizado. Ver [Users](Users).
 
-TODOs:
+## Autenticación — sesiones server-side
 
-- Guardar `jwt.secret` en un secret manager o variables de entorno seguras (hoy hay un default de dev que no debería ir a producción).
-- Implementar revocación de tokens o lista negra si se requiere logout efectivo (hoy es no-op del lado del server por ser JWT stateless).
-- Considerar `refresh tokens` si se quiere reducir la expiración del access token sin obligar a re-login frecuente.
+Desde Entrega 4 la autenticación es por **sesión server-side en Mongo**, no por JWT stateless. El token que guarda el cliente es el **id opaco de una sesión** (un UUID), no un JWT firmado.
 
-# Manejo de errores
+- **Login único** en `POST /api/auth/login` (`AuthController` → `AuthService`): valida email + password (BCrypt) contra `users` y crea una sesión vía `SessionService.create(userId, role)`. Devuelve `LoginResponseDto { token, user }`. `register` deja al user logueado con el mismo shape para evitar un segundo round-trip. El flujo es idéntico para USER y ADMIN; la diferencia es el `role` que queda guardado en la sesión.
+- **`SessionService`** gestiona la colección `sessions`: cada sesión guarda `userId`, `role` y `expiresAt`. Da expiración (TTL), **sliding** (cada request vigente estira `expiresAt`) y **revocación** (logout borra el documento). El shape de la colección `sessions` y los endpoints de login/logout están en [Auth](Auth).
+- **Filtro `JwtAuthenticationFilter`** (nombre heredado; hoy valida sesiones) intercepta toda request salvo `OPTIONS` y rutas públicas. Lee el header `Authorization: Bearer <token>`, llama a `SessionService.validateAndTouch(token)` y, si la sesión es válida, deja `userId` y `role` como request attributes para que los controllers los lean con `@RequestAttribute`. Si la sesión no existe o venció → `401`. Si el usuario de la sesión ya no existe en la base, borra la sesión y → `401`.
+- **Endpoints públicos** (sin token): todo bajo `/api/auth` y `/actuator`.
+- **Logout** (`POST /api/auth/logout`): revoca la sesión borrando el doc. Idempotente — `204` aunque el token no exista.
+
+> **JWT legacy**: `AuthService` conserva utilidades de generación/parse de JWT y `jwt.secret` sigue siendo obligatorio al arranque (la app falla si falta o mide < 32 chars), pero el flujo de auth ya no emite ni valida JWTs — usa sesiones. Las props `jwt.*` quedan para los tests que ejercen esas utilidades.
+
+## Autorización
+
+Tres interceptors registrados en `WebConfig`, todos guiados por anotaciones a nivel de método de controller y todos escriben `ApiError` ante el rechazo:
+
+| Anotación | Interceptor | Qué verifica | Falla con |
+| -- | -- | -- | -- |
+| `@RequiresRole("ADMIN")` | `RoleInterceptor` | El `role` de la sesión coincide con el requerido. | `403` |
+| `@RequiresOwnerOrAdmin` | `OwnerOrAdminInterceptor` | El `userId` de la sesión coincide con el id del recurso (path variable `id` por default, o query param con `source = QUERY`). ADMIN siempre bypassa. | `403` |
+| `@ValidatesPathUser` | `UserValidationInterceptor` | Que el `userId` del path exista en la base antes de ejecutar el handler. | `404` |
+
+Notas de comportamiento:
+
+- **Patrón "los míos o, si sos admin, los de cualquiera"** (`@RequiresOwnerOrAdmin` con `source = QUERY`). Lo usan los listados que scopean datos a un usuario: `GET /exchanges?userId=`, `GET /auctions/offers?userId=`, y los search de auctions/publications/proposals. La regla:
+  - Si **omitís** `userId` → el interceptor deja pasar y el controller defaultea al usuario de tu sesión. Ves *lo tuyo*.
+  - Si **pasás** tu propio `userId` → igual, ves lo tuyo.
+  - Si **pasás** el `userId` de otro y **no sos admin** → `403`.
+  - Si sos **ADMIN** → podés pasar cualquier `userId` y ver lo de ese usuario.
+
+  Es decir: los exchanges de un usuario los ve solo ese usuario (o un admin); omitir el param no abre el dato, solo significa "los míos".
+- `@RequiresRole("ADMIN")` se usa en `GET /users` y en todos los endpoints de los controllers admin (`AdminStats`, `AdminSettings`, `AdminBroadcast`).
+- `@RequiresOwnerOrAdmin` + `@ValidatesPathUser` suelen ir juntas en los endpoints `/users/{id}/...`: primero se valida que el usuario del path exista (`404` si no), luego que seas ese usuario o admin (`403` si no).
+
+## Manejo de errores
 
 Todos los errores devuelven un body `ApiError` con shape uniforme `{ status, error, message, timestamp }`.
 
-- **`CustomException`** es la superclase del dominio. Cada subclase fija su `HttpStatus` en el constructor.
-- **Subclases concretas en uso**: `BadInputException` (400), `ConflictException` (409), `NotFoundException` (404), `ForbiddenException` (403), `UnprocessableException` (422), `UserNotFoundException` (404), `MissingCardException` (404), `InsufficientCardException` (409), `NoAvailableSlotsException` (409, extiende `ConflictException`), `AuctionClosedException` (409), `OfferNotFoundException` (404), `OfferAlreadyProcessedException` (409), `OfferAlreadyRejectedException` (409), `ProposalNotInPublicationException` (400, extiende `BadInputException`).
-- **`GlobalExceptionAdvice`** (4 handlers, todos devuelven `ApiError`):
-  1. `CustomException` → status del subtipo + mensaje original.
-  2. `MethodArgumentNotValidException` (fallos de `@Valid` en DTOs) → `400` con `message` concatenado tipo `"Datos inválidos: email: must not be blank, password: must not be blank"`. La UX detallada de validación vive en el FE; esto es defensa en profundidad para clientes no-FE (curl, Postman) o bugs del FE.
-  3. `OptimisticLockingFailureException` → `409` con `"El recurso fue modificado por otra operación. Por favor reintentá."`. Se dispara cuando dos transacciones concurrentes chocan y los `@Retryable` (3 intentos con backoff exponencial) ya agotaron sus reintentos.
-  4. Catch-all `Exception` → `500` con `"An unexpected error occurred"`. Se loguea como `error` con stacktrace; el cliente nunca ve el detalle.
+- **`CustomException`** es la superclase del dominio; cada subclase fija su `HttpStatus`. Subclases en uso: `BadInputException` (400), `UnauthorizedException` (401), `ForbiddenException` (403), `NotFoundException` (404) y derivadas (`UserNotFoundException`, `MissingCardException`, `OfferNotFoundException`), `ConflictException` (409) y derivadas (`NoAvailableSlotsException`, `InsufficientCardException`, `AuctionClosedException`, `OfferAlreadyProcessedException`, `OfferAlreadyRejectedException`), `UnprocessableException` (422), `ProposalNotInPublicationException` (400). El mapa completo está en [API · Convenciones](API-Convenciones).
+- **`GlobalExceptionAdvice`** maneja:
+  1. `CustomException` → status del subtipo + mensaje.
+  2. `MethodArgumentNotValidException` (fallos de `@Valid`) → `400` con los campos inválidos concatenados. Es defensa en profundidad para clientes no-FE; la UX de validación detallada vive en el FE.
+  3. `OptimisticLockingFailureException` → `409` (`"El recurso fue modificado por otra operación. Reintentá."`) cuando los `@Retryable` agotaron sus intentos.
+  4. Catch-all `Exception` → `500` genérico (se loguea con stacktrace; el cliente nunca ve el detalle).
 
-La capa de controller no maneja errores específicos: confía en el `RestControllerAdvice` global y se limita a propagar las excepciones declaradas en su signature.
+Los controllers no manejan errores específicos: propagan y confían en el advice global.
 
-# Configuración e infraestructura
+> Rechazos de los interceptors de auth (`401`/`403`/`404`) se escriben directamente con `ApiErrorResponseWriter`, no pasan por el advice, pero respetan el mismo shape `ApiError`.
 
-La configuración está centralizada en `application.properties` y se sobreescribe vía variables de entorno:
+## Concurrencia: replica set + optimistic locking + retry
 
-- `spring.data.mongodb.uri=${SPRING_DATA_MONGODB_URI:mongodb://localhost:27018/?directConnection=true}` — URI de conexión. El `?directConnection=true` es necesario para conectar a un nodo de replica set sin que el driver intente descubrir el resto del cluster.
-- `spring.data.mongodb.database=${MONGO_DATABASE:tacs_db}` — base por defecto.
-- `spring.data.mongodb.auto-index-creation=true` — crea índices automáticamente al arranque a partir de las anotaciones `@Indexed` / `@CompoundIndex` en las entities.
-- `jwt.secret=${JWT_SECRET:...}` — secret para firmar JWTs. El default es de dev; hay TODO de moverlo a secret manager.
-- `jwt.expiration=${JWT_EXPIRATION:31536000000}` — vida útil del token en ms.
-- `server.error.include-message=always` — permite que el `message` de las excepciones llegue al cliente.
+El BE requiere Mongo como **replica set** (`--replSet rs0`) porque usa `@Transactional` para operaciones multi-documento (aceptar propuesta = transferir cards + actualizar publication + crear Exchange; cerrar subasta; etc.).
 
-> No hay propiedades `admin.email` / `admin.password`. Desde la unificación del login, el admin es un `User` más en Mongo con `role: ADMIN` (ver `seed.js`).
+Las entidades con escrituras concurrentes frecuentes (`User`, `TradePublication`, `Auction`) tienen `@Version private Long version`. Si dos transacciones tocan el mismo documento, la segunda recibe `OptimisticLockingFailureException`. Para tolerar el caso típico (dos ofertas simultáneas sobre la misma subasta), los métodos críticos de los services llevan `@Retryable(retryFor = {OptimisticLockingFailureException, DataIntegrityViolationException}, maxAttempts = 3, backoff = @Backoff(delay = 50, multiplier = 2))`. Si tras 3 intentos sigue chocando, el advice global devuelve `409`.
 
-## MongoDB en modo replica set
+> El load test de Entrega 4 encontró una race condition real en el login (`setLastLogin` + `save` bumpeaba `@Version` y agotaba los retries). Se resolvió **eliminando** `lastLogin` del `User` — el campo no se usaba en ningún endpoint. Ver [Entrega 4](Entrega-4).
 
-El BE requiere que Mongo corra como replica set (`--replSet rs0`) porque usa `@Transactional` para garantizar atomicidad en operaciones multi-documento (aceptar propuesta = transferir cards + actualizar publication + crear Exchange).
+> **Migración de datos pre-`@Version`**: documentos creados antes de agregar el campo se hidratan con `version = null` y Spring los trata como nuevos en el siguiente `save()`, disparando `DuplicateKeyException`. `seed.js` corre un backfill idempotente que setea `version = 0` en docs sin el campo.
 
-El `docker-compose.yml` levanta el cluster con tres servicios:
-1. `mongo` — `mongod --replSet rs0 --bind_ip_all` con healthcheck via `mongosh ping`.
-2. `mongo-init` — corre `rs.initiate(...)` una vez al arranque y espera a que el nodo sea primary.
-3. `mongo-seed` — corre `seed/seed.js` con el catálogo de figuritas + usuarios de prueba.
+## Cache
 
-Para correr local sin Docker hay instrucciones equivalentes en el README (bash y PowerShell).
+El catálogo de figuritas es estático e inmutable, así que `CacheConfig` habilita el cache de Spring (`@Cacheable`, in-memory del BE) sobre las lecturas del catálogo. Reduce IO a Mongo, especialmente bajo carga (relevante para el load test).
 
-## Concurrencia: optimistic locking + retry
+## Configuración e infraestructura
 
-Las entidades `User`, `TradePublication` y `Auction` tienen un campo `@Version private Long version` que Spring Data Mongo usa para detectar escrituras concurrentes. Si dos transacciones intentan actualizar el mismo documento, la segunda recibe `OptimisticLockingFailureException`.
+Centralizada en `application.properties` y sobrescribible por variables de entorno:
 
-Para tolerar el caso típico (dos usuarios ofertando al mismo tiempo en la misma subasta, por ejemplo), los 15 métodos críticos de los services llevan `@Retryable(retryFor = {OptimisticLockingFailureException.class, DataIntegrityViolationException.class}, maxAttempts = 3, backoff = @Backoff(delay = 50, multiplier = 2))`. Si después de 3 intentos sigue chocando, el handler del `GlobalExceptionAdvice` devuelve `409` al cliente.
+- `server.port=${PORT:8080}` — Render asigna el puerto vía `PORT`; local cae al 8080 del compose.
+- `spring.mongodb.uri=${SPRING_MONGODB_URI}` — URI de conexión (Spring Boot 4 usa `spring.mongodb.uri`, no el legacy `spring.data.mongodb.uri`).
+- `spring.mongodb.auto-index-creation=false` — los índices **no** se crean solos desde las anotaciones; los que hacen falta se aseguran explícitamente (ej: el índice TTL de `sessions` lo crea `SessionService` en un `@PostConstruct`).
+- `session.ttl=${SESSION_TTL:3600000}` — vida de la sesión en ms (default 1h), sliding.
+- `jwt.secret=${JWT_SECRET}` / `jwt.expiration=${JWT_EXPIRATION:31536000000}` — legacy (ver arriba). `jwt.secret` es obligatorio al arranque.
+- `server.error.include-message=always` — deja que el `message` de las excepciones llegue al cliente.
+- `management.endpoints.web.exposure.include=health` + `management.endpoint.health.show-details=always` — Actuator solo expone health.
+- `management.health.mongodb.enabled=false` — el `MongoHealthIndicator` es incompatible con Atlas M0 (intenta `hello` contra el db `local` y da false negative → Render mata el container). La app igual conecta bien para queries reales. Ver [Deploy en cloud](Deploy-en-cloud).
 
-> **Migración para datos pre-existentes**: documentos creados antes del agregado de `@Version` se hidratan con `version = null` y Spring Data los trata como entities nuevas en el siguiente `save()`, disparando `DuplicateKeyException`. El `seed.js` corre un backfill idempotente al final que setea `version = 0` en `users`, `publications` y `auctions` faltantes.
+El detalle de levantar Mongo como replica set (Docker y nativo) está en [Correr el proyecto](Correr-el-proyecto).
 
-## Logging
+## Testing
 
-Configuración estándar de Spring Boot. `org.springframework.data.mongodb` en `DEBUG` para facilitar la depuración de queries.
-
-# Testing
-
-Suite de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` apuntando a una base Mongo separada (`tacs_test_db` en `localhost:27018`, mismo nodo que dev pero base distinta para aislamiento). El catálogo de figuritas se siembra desde `src/test/resources/catalog.json` en el `@BeforeEach` y se limpian todas las colecciones entre tests.
-
-`IntegrationTestBase` provee helpers comunes (registro/login, agregar a la colección, publicar, proponer, aceptar, etc.) para evitar duplicación entre suites.
-
-**Snapshot al tag actual**: **107 casos `@Test` en 14 clases** (sube desde ~36 de Entrega 2). Detalle del foco de cada suite en [api.md → Cobertura de tests](api.md#cobertura-de-tests).
+Suite de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` apuntando a una base Mongo separada (misma instancia, base distinta para aislamiento). El catálogo se siembra desde `src/test/resources` en el `@BeforeEach` y se limpian las colecciones entre tests. `IntegrationTestBase` centraliza el setup (registro/login, agregar a colección, publicar, proponer, aceptar) para evitar duplicación.
 
 Tests destacados:
-- `ConcurrencyTests` — dos placeBid y dos acceptProposal simultáneos sobre el mismo recurso, validan que el optimistic locking + retry resuelve sin perder operaciones.
-- `ValidationErrorShapeTests` — confirma que los errores de validación de `@Valid` devuelven `ApiError` (no `Map<String, String>` como antes).
-- `AuthMongoTests` — login de user y admin, verifica claim `role` en el JWT.
-
-# Rutas de la API
-
-El detalle completo del contrato HTTP (paths, métodos, bodies, status codes, notas) vive en [api.md](api.md). Esta página de arquitectura se mantiene enfocada en decisiones de diseño y estructura — el contrato es la fuente de verdad de los endpoints y se actualiza con cada cambio del BE.
-
-Controllers actuales (`src/main/java/com/tacs/tp1c2026/controllers/`):
-
-- `AuthController` (`/api/auth`) — login unificado, register, logout
-- `UsersController` (`/api/users`) — perfil, colección, faltantes, sugerencias, notifications
-- `CardsController` (`/api/cards`) — catálogo y búsqueda
-- `PublicationsController` (`/api/publications`) — publicaciones de intercambio
-- `ProposalsController` (`/api/proposals`) — propuestas sobre publicaciones
-- `AuctionsController` (`/api/auctions`) — subastas, ofertas, accept manual
-- `ExchangesController` (`/api/exchanges`) — histórico inmutable + feedback
-- `StatisticsController` (`/api/statistics`) — métricas admin
-
+- `ConcurrencyTests` — dos ofertas y dos accept-proposal simultáneos sobre el mismo recurso; valida que optimistic locking + retry resuelve sin perder operaciones.
+- `ValidationErrorShapeTests` — confirma que los fallos de `@Valid` devuelven `ApiError`.
+- `AuthMongoTests` — login de user y admin, sesión emitida y `role` correcto.

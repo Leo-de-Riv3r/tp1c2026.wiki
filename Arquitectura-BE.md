@@ -1,3 +1,5 @@
+# Arquitectura
+
 Decisiones de diseño y estructura transversal del backend. El detalle de cada recurso — sus endpoints HTTP **y** cómo se persiste — vive en su propia página ([Auth](Auth), [Users](Users), [Auctions](Auctions), etc.). Las convenciones de API compartidas están en [Convenciones de la API](API-Convenciones) y la visión general del modelo (mapa de colecciones y criterios de embedding) en [Modelo de datos](Modelo-de-datos).
 
 ## Stack tecnológico
@@ -116,7 +118,7 @@ Las entidades con escrituras concurrentes frecuentes (`User`, `TradePublication`
 
 ## Cache
 
-El catálogo de figuritas es estático e inmutable, así que `CacheConfig` habilita el cache de Spring (`@Cacheable`, in-memory del BE) sobre las lecturas del catálogo. Reduce IO a Mongo, especialmente bajo carga (relevante para el load test).
+`CacheConfig` habilita un cache in-memory con **Caffeine** (`@EnableCaching`) para las métricas caras del **dashboard de admin**: los top-N que se calculan con aggregations one-shot sobre varias colecciones (figurita más intercambiada, subasta con más ofertas, cartas más buscadas). TTL de 5 min por entrada (`expireAfterWrite`) y tope de 100 entradas — la primera consulta de la ventana golpea Mongo y las siguientes son instantáneas, así varios admins refrescando el dashboard disparan una sola query por ventana. **No cachea el catálogo.** Detalle en [Admin](Admin).
 
 ## Configuración e infraestructura
 

@@ -33,10 +33,11 @@ Las decisiones grandes de esta entrega (el detalle y el porqué viven en cada p�
 
 ## Bugs conocidos (detectados post-entrega)
 
-Encontrados después de la entrega, probando los flujos de subasta. La mecánica del backend está y corre; lo que falta es el disparador en el FE.
+Encontrados después de la entrega —probando los flujos de subasta y documentando el código para esta wiki—. Los dejamos asentados con honestidad: el fix de cada uno se deploya en la versión web, mientras que el código del tag `Entrega_4` queda fiel a lo que entregamos.
 
 - 🐛 **El cierre por vencimiento cancela subastas que deberían adjudicarse.** El cron `AuctionCloser` adjudica leyendo `Auction.bestOffer`, pero **se nos pasó sumar el algoritmo de mejor oferta** que debía setearla automáticamente, y el FE no llama a `PUT /best`. Por eso toda subasta que vence sin accept manual tiene `bestOffer == null` y el cron la **cancela** en vez de adjudicarla. La adjudicación funciona vía **accept manual**. → [Auctions → Cierre](Auctions)
 - 🐛 **La alerta `AUCTION_ENDING_SOON` no le llega a nadie.** El desarrollo del lado del BE está implementado (`scheduled_notifications` + cron), pero **se nos pasó el cableado en el FE**: `interestedUsers` solo se puebla vía `POST /interested`, que el FE no llama. Esto causa que nunca haya destinatarios para el aviso de "subasta por cerrar". → [Auctions → Interés](Auctions)
+- 🐛 **El cron de sugerencias borra las sugerencias cuando no hay grupos de perfil.** `ProfileService.updateSuggestionsForUsers()` (cron horario) arma los candidatos desde la colección de grupos de perfil; si está **vacía** —como en cloud, donde nada la inicializa— genera una lista vacía para cada usuario y, al recalcular completo, **borra las sugerencias existentes**. Lo encontramos documentando este flujo. El fix (guard `if (groups.isEmpty()) return;` + bootstrap de grupos al arranque) va a la versión web. → [Users → Suggestion](Users)
 
 ## Uso de IA
 

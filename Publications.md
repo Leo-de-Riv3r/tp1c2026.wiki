@@ -7,7 +7,7 @@ Una **publicación** es un "posteo" abierto: el usuario disponibiliza N unidades
 | Método | Path | Body / Query | Devuelve | Notas |
 |---|---|---|---|---|
 | `POST` | `/` | `{ cardId, quantity }` | `ApiResponse<TradePublicationDto>` (201) | Compromete `quantity` unidades de la figurita (`compromisedCount += quantity`). Falla si no tenés la figurita o si `available < quantity`. `quantity ≥ 1`. |
-| `GET` | `/` | `userId?`, `name?`, `country?`, `team?`, `category?`, `page` (1), `per_page` (10) | `PaginationDtoOutput<TradePublicationDto>` | Con `userId` → publicaciones de ese usuario (**todos** los estados). Sin `userId` → publicaciones **activas** con filtros, excluyendo las propias. Gateado por `@RequiresOwnerOrAdmin` sobre `userId` (ver [Convenciones](API-Convenciones)). |
+| `GET` | `/` | `userId?`, `name?`, `country?`, `team?`, `category?`, `page` (1), `per_page` (10) | `PaginationDtoOutput<TradePublicationDto>` | Con `userId` → publicaciones de ese usuario (**todos** los estados). Sin `userId` → publicaciones **activas** con filtros, excluyendo las propias. Restringido por `@RequiresOwnerOrAdmin` sobre `userId` (ver [Convenciones](API-Convenciones)). |
 | `GET` | `/{publicationId}` | — | `TradePublicationDto` | `404` si no existe. |
 | `DELETE` | `/{publicationId}` | — | `ApiResponse<Void>` | Cancela la publicación. **Solo el dueño** (`403` si no). `409` si no está `ACTIVE`. Libera el `compromisedCount` por el `remainingCount` (lo no intercambiado) y **cancela en cascada** las propuestas pendientes, liberando el commit de cada proponente. |
 

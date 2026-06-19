@@ -1,5 +1,3 @@
-# Arquitectura
-
 Decisiones de diseño y estructura transversal del backend. El detalle de cada recurso — sus endpoints HTTP **y** cómo se persiste — vive en su propia página ([Auth](Auth), [Users](Users), [Auctions](Auctions), etc.). Las convenciones de API compartidas están en [Convenciones de la API](API-Convenciones) y la visión general del modelo (mapa de colecciones y criterios de embedding) en [Modelo de datos](Modelo-de-datos).
 
 ## Stack tecnológico

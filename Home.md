@@ -35,6 +35,7 @@ Todos comparten password **`123456`**.
 - **[Arquitectura](Arquitectura)** — stack, organización por capas, autenticación con sesiones, autorización, manejo de errores, concurrencia, configuración y testing.
 - **[Modelo de datos](Modelo-de-datos)** — mapa de colecciones de Mongo y criterios de embedding vs referencia. El detalle de cada documento vive en la página de su recurso.
 - **[Convenciones de la API](API-Convenciones)** — base path, wrappers de response, status codes, mapa excepción → status.
+- **[User Stories](User-Stories)** — las 12 US del enunciado vistas desde el backend (endpoint + service + entidad de cada una).
 
 ### Recursos
 Cada página combina **el contrato HTTP** (con qué endpoints se obtiene/muta) **y la persistencia** (cómo se guarda en Mongo):
@@ -50,6 +51,7 @@ Cada página combina **el contrato HTTP** (con qué endpoints se obtiene/muta) *
 ### Operación
 - **[Correr el proyecto](Correr-el-proyecto)** — Docker (stack completo), Mongo nativo, seed, visualizar la base.
 - **[Deploy en cloud](Deploy-en-cloud)** — Render + Atlas M0 + Netlify, gotchas y variables.
+- **[Load test](Load-test)** — Locust: cómo correrlo, qué simula, resultados y el race condition que detectó.
 
 ### Proceso y entregas
 - **[Uso de IA](Uso-de-IA)**

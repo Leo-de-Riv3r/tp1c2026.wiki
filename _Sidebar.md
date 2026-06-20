@@ -4,6 +4,7 @@
 - [Arquitectura](Arquitectura)
 - [Modelo de datos](Modelo-de-datos)
 - [Convenciones de la API](API-Convenciones)
+- [User Stories](User-Stories)
 
 **Recursos** (API + persistencia)
 - [Auth](Auth)
@@ -18,6 +19,7 @@
 **Operación**
 - [Correr el proyecto](Correr-el-proyecto)
 - [Deploy en cloud](Deploy-en-cloud)
+- [Load test](Load-test)
 
 **Proceso**
 - [Uso de IA](Uso-de-IA)

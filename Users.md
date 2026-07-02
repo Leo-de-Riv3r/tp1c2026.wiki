@@ -1,3 +1,5 @@
+# Users
+
 Perfil del usuario y todo lo que pertenece a él: su **colección** de figuritas, sus **faltantes**, las **sugerencias** de intercambio que recibe y sus **notifications**. Todo esto se persiste **embebido** en el documento del usuario.
 
 **Base path**: `/api/users`
@@ -20,7 +22,7 @@ Perfil del usuario y todo lo que pertenece a él: su **colección** de figuritas
 
 | Método | Path | Body | Devuelve | Notas |
 |---|---|---|---|---|
-| `GET` | `/{id}/collection` | — | `CollectionCard[]` | Figuritas en colección con `quantity`, `compromisedCount` y `available`. |
+| `GET` | `/{id}/collection` | — | `CollectionCardDto[]` | Figuritas en colección con `quantity` y `available` (= `quantity − compromisedCount`). El `compromisedCount` es interno: el DTO **no** lo expone (tampoco `acquisitionDate` ni `acquisitionOrigin`). |
 | `POST` | `/{id}/collection` | `{ cardId, quantity? }` | `CollectionCard` | Agrega a la colección. `quantity` es opcional (default 1, entre 1 y 100). Si la figurita ya estaba, **incrementa** y limpia la card de faltantes. `201` si fue alta nueva, `200` si fue incremento. |
 | `PATCH` | `/{id}/collection/{cardId}` | — | `204` | Decrementa en 1. Si queda en 0, borra la entry. `409` si no hay unidades disponibles para bajar (ej: comprometidas en una operación activa). |
 
@@ -139,13 +141,13 @@ Generada por el cron `SuggestionGenerator` (capeada a 10 por usuario, se recalcu
 
 Solo expone datos públicos (card + publisher); la colección privada del otro usuario no se filtra. El flujo UX desde el FE es navegar a esa publicación/subasta y proponer/ofertar como en la búsqueda.
 
-> 🐛 **Bug conocido (detectado post-entrega).** El cron arma los candidatos a partir de la colección de **grupos de perfil**; si está **vacía** (como pasa en cloud, donde nada la inicializa), `updateSuggestionsForUsers` genera una lista vacía para cada usuario y, como **recalcula completo**, **borra las sugerencias existentes** en la siguiente corrida. El fix (un guard `if (groups.isEmpty()) return;` + bootstrap de grupos al arranque) se deploya en la versión web; el código del tag `Entrega_4` queda fiel a lo entregado. Ver [Entrega 4](Entrega-4).
+> **Siembra y asignación de grupos.** El cron arma los candidatos a partir de una colección de **grupos de perfil**. Para que funcione en cualquier entorno —incluido cloud, donde nada la inicializa—, al arranque `SuggestionGenerator` **siembra los grupos si faltan** (`seedGroupsIfEmpty`) y luego, en cada corrida, `updateSuggestionsForUsers` **(re)asigna cada usuario a sus grupos** (`assignUsersToGroups`) antes de generar: sin esa asignación los grupos no tienen vecinos y el pool de candidatos queda vacío. Como refuerzo, un guard `if (groups.isEmpty()) return;` evita el caso en que una corrida sin grupos sobrescribiría las sugerencias existentes con una lista vacía.
 
 ### `UserNotification` (embebida)
 
 Las notifications **de un usuario** se embeben en su documento (tope `MAX_NOTIFICATIONS = 20`, con desalojo FIFO que prioriza descartar las ya leídas). Es una **tagged-union**:
 
-- **Propia** (`own`): trae su contenido inline en `data` (`NotificationData` con `type`, `message`, `referenceId`).
+- **Propia** (`own`): trae su contenido inline en `data` (`NotificationData` con `type`, `message`, `referenceId` y —en los avisos de carta disponible— `cardId`).
 - **Referencia a global** (`globalRef`): solo guarda `globalId`, apuntando a un documento de [`global_notifications`](Admin); el contenido se resuelve desde ahí al armar el DTO.
 
 ```json
@@ -156,7 +158,8 @@ Las notifications **de un usuario** se embeben en su documento (tope `MAX_NOTIFI
   "data": {
     "type": "WANTED_CARD_AVAILABLE_IN_PUBLICATION",
     "message": "Apareció una figurita que buscás en una publicación",
-    "referenceId": "pub_001"
+    "referenceId": "pub_001",
+    "cardId": "MEX7"
   },
   "globalId": null
 }
@@ -168,5 +171,5 @@ El **estado `READ`/`UNREAD` vive siempre acá, por usuario** — incluso para la
 
 #### Cómo se generan las propias
 
-- Cuando aparece una card que un usuario busca en una publicación/subasta nueva (`WANTED_CARD_AVAILABLE_IN_PUBLICATION` / `..._IN_AUCTION`), con dedupe para no repetir si ya hay una sin leer apuntando al mismo recurso.
+- Cuando aparece una card que un usuario busca en una publicación/subasta nueva (`WANTED_CARD_AVAILABLE_IN_PUBLICATION` / `..._IN_AUCTION`), con dedupe **por carta** (`hasUnreadNotificationForCard`): no repite si el usuario ya tiene una sin leer de esa figurita, aunque aparezca en otra publicación. El `referenceId` guarda la publicación/subasta concreta —para que el FE arme el deep-link— y el `cardId` es la clave de dedupe (los dos campos son independientes).
 - Cuando una subasta a la que el usuario se marcó como interesado está por cerrar (`AUCTION_ENDING_SOON`), vía el cron `AuctionNotificationGenerator`. Ver [Auctions](Auctions).

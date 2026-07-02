@@ -18,6 +18,7 @@ Una **propuesta** es lo que un usuario genera para obtener unidades de una [publ
 ```json
 {
   "_id": "prop_007",
+  "version": 0,
   "publication": "pub_001",
   "proposerUser": "68def456abc123",
   "receiver": "68abc123def456",

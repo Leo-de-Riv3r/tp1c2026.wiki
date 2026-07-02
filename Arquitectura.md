@@ -94,7 +94,7 @@ Notas de comportamiento:
 
 Todos los errores devuelven un body `ApiError` con shape uniforme `{ status, error, message, timestamp }`.
 
-- **`CustomException`** es la superclase del dominio; cada subclase fija su `HttpStatus`. Subclases en uso: `BadInputException` (400), `UnauthorizedException` (401), `ForbiddenException` (403), `NotFoundException` (404) y derivadas (`UserNotFoundException`, `MissingCardException`, `OfferNotFoundException`), `ConflictException` (409) y derivadas (`NoAvailableSlotsException`, `InsufficientCardException`, `AuctionClosedException`, `OfferAlreadyProcessedException`, `OfferAlreadyRejectedException`), `UnprocessableException` (422), `ProposalNotInPublicationException` (400). El mapa completo está en [API · Convenciones](API-Convenciones).
+- **`CustomException`** es la superclase del dominio; cada subclase fija su `HttpStatus`. Subclases en uso (una por status): `BadInputException` (400), `UnauthorizedException` (401), `ForbiddenException` (403), `NotFoundException` (404), `ConflictException` (409) y `UnprocessableException` (422). El dominio las lanza con un mensaje descriptivo en vez de derivar una clase por caso. El mapa completo está en [API · Convenciones](API-Convenciones).
 - **`GlobalExceptionAdvice`** maneja:
   1. `CustomException` → status del subtipo + mensaje.
   2. `MethodArgumentNotValidException` (fallos de `@Valid`) → `400` con los campos inválidos concatenados. Es defensa en profundidad para clientes no-FE; la UX de validación detallada vive en el FE.

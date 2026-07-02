@@ -12,7 +12,6 @@ Decisiones de diseño y estructura transversal del backend. El detalle de cada r
 | spring-retry | 2.0.11 | `@Retryable` en operaciones críticas para mitigar conflictos de optimistic locking |
 | spring-aspects | (starter) | Soporte AOP requerido por `spring-retry` |
 | spring-security-crypto | (starter) | BCrypt para hashear passwords |
-| jjwt | 0.12.6 | **Legacy**: la emisión de tokens migró a sesiones server-side; quedan utilidades de parse/validación que usan los tests |
 | Hibernate Validator (Jakarta Validation) | (via `spring-boot-starter-validation`) | `@Valid`, `@NotBlank`, `@Min`, `@Max`, `@Size` en DTOs |
 | Lombok | (optional) | Reduce boilerplate en entidades y DTOs |
 | Spring Boot Test + MockMvc | test | Tests de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` contra una base Mongo aparte |
@@ -30,7 +29,7 @@ La estructura está orientada al dominio: cada carpeta agrupa una capa relevante
 - **`exceptions`** — errores de dominio (`CustomException` + subclases) y `GlobalExceptionAdvice` que normaliza respuestas a `ApiError`.
 - **`config`** — infraestructura cross-cutting (filtro de auth, interceptors de autorización, registro MVC, cache). Detalle abajo.
 - **`scheduled`** — tareas periódicas: `AuctionCloser` (cierra subastas vencidas), `SuggestionGenerator` (regenera sugerencias de intercambio), `AuctionNotificationGenerator` (notifica a los interesados en subastas que cierran pronto) y `StatsSnapshotGenerator` (snapshots diarios para las curvas del dashboard admin).
-- **`seed`** — `seed.js` (catálogo + usuarios de prueba, idempotente) y `seed_full.js` (actividad de demo). Los corren los servicios `mongo-seed` / `mongo-seed-full` del compose.
+- **`seed`** — `seed.js` (catálogo + usuarios de prueba, idempotente). Lo corre el servicio `mongo-seed` del compose. Los usuarios base quedan solo con figuritas (colección + faltantes); el resto de la actividad se crea a mano desde el FE.
 
 ### Capas
 
@@ -61,11 +60,11 @@ Desde Entrega 4 la autenticación es por **sesión server-side en Mongo**, no po
 
 - **Login único** en `POST /api/auth/login` (`AuthController` → `AuthService`): valida email + password (BCrypt) contra `users` y crea una sesión vía `SessionService.create(userId, role)`. Devuelve `LoginResponseDto { token, user }`. `register` deja al user logueado con el mismo shape para evitar un segundo round-trip. El flujo es idéntico para USER y ADMIN; la diferencia es el `role` que queda guardado en la sesión.
 - **`SessionService`** gestiona la colección `sessions`: cada sesión guarda `userId`, `role` y `expiresAt`. Da expiración (TTL), **sliding** (cada request vigente estira `expiresAt`) y **revocación** (logout borra el documento). El shape de la colección `sessions` y los endpoints de login/logout están en [Auth](Auth).
-- **Filtro `JwtAuthenticationFilter`** (nombre heredado; hoy valida sesiones) intercepta toda request salvo `OPTIONS` y rutas públicas. Lee el header `Authorization: Bearer <token>`, llama a `SessionService.validateAndTouch(token)` y, si la sesión es válida, deja `userId` y `role` como request attributes para que los controllers los lean con `@RequestAttribute`. Si la sesión no existe o venció → `401`. Si el usuario de la sesión ya no existe en la base, borra la sesión y → `401`.
+- **Filtro `SessionAuthenticationFilter`** intercepta toda request salvo `OPTIONS` y rutas públicas. Lee el header `Authorization: Bearer <token>`, llama a `SessionService.validateAndTouch(token)` y, si la sesión es válida, deja `userId` y `role` como request attributes para que los controllers los lean con `@RequestAttribute`. Si la sesión no existe o venció → `401`. Si el usuario de la sesión ya no existe en la base, borra la sesión y → `401`.
 - **Endpoints públicos** (sin token): todo bajo `/api/auth` y `/actuator`.
 - **Logout** (`POST /api/auth/logout`): revoca la sesión borrando el doc. Idempotente — `204` aunque el token no exista.
 
-> **JWT legacy**: `AuthService` conserva utilidades de generación/parse de JWT y `jwt.secret` sigue siendo obligatorio al arranque (la app falla si falta o mide < 32 chars), pero el flujo de auth ya no emite ni valida JWTs — usa sesiones. Las props `jwt.*` quedan para los tests que ejercen esas utilidades.
+> El JWT quedó totalmente fuera: al migrar a sesiones se eliminaron las utilidades JWT de `AuthService`, el filtro pasó a llamarse `SessionAuthenticationFilter` y se quitaron las props `jwt.*`.
 
 ## Autorización
 
@@ -123,10 +122,9 @@ Las entidades con escrituras concurrentes frecuentes (`User`, `TradePublication`
 Centralizada en `application.properties` y sobrescribible por variables de entorno:
 
 - `server.port=${PORT:8080}` — Render asigna el puerto vía `PORT`; local cae al 8080 del compose.
-- `spring.mongodb.uri=${SPRING_MONGODB_URI}` — URI de conexión (Spring Boot 4 usa `spring.mongodb.uri`, no el legacy `spring.data.mongodb.uri`).
-- `spring.mongodb.auto-index-creation=false` — los índices **no** se crean solos desde las anotaciones; los que hacen falta se aseguran explícitamente (ej: el índice TTL de `sessions` lo crea `SessionService` en un `@PostConstruct`).
+- `spring.mongodb.uri=${SPRING_MONGODB_URI}` — URI de conexión. Es una propiedad **custom** que la app lee vía `@Value` en `MongoConfig` (no el `spring.data.mongodb.uri` del auto-config).
+- `spring.data.mongodb.auto-index-creation=false` — los índices **no** se crean solos desde las anotaciones; los que hacen falta se aseguran explícitamente (ej: el índice TTL de `sessions` lo crea `SessionService` en un `@PostConstruct`).
 - `session.ttl=${SESSION_TTL:3600000}` — vida de la sesión en ms (default 1h), sliding.
-- `jwt.secret=${JWT_SECRET}` / `jwt.expiration=${JWT_EXPIRATION:31536000000}` — legacy (ver arriba). `jwt.secret` es obligatorio al arranque.
 - `server.error.include-message=always` — deja que el `message` de las excepciones llegue al cliente.
 - `management.endpoints.web.exposure.include=health` + `management.endpoint.health.show-details=always` — Actuator solo expone health.
 - `management.health.mongodb.enabled=false` — el `MongoHealthIndicator` es incompatible con Atlas M0 (intenta `hello` contra el db `local` y da false negative → Render mata el container). La app igual conecta bien para queries reales. Ver [Deploy en cloud](Deploy-en-cloud).
@@ -135,7 +133,7 @@ El detalle de levantar Mongo como replica set (Docker y nativo) está en [Correr
 
 ## Testing
 
-Suite de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` apuntando a una base Mongo separada (misma instancia, base distinta para aislamiento). El catálogo se siembra desde `src/test/resources` en el `@BeforeEach` y se limpian las colecciones entre tests. `IntegrationTestBase` centraliza el setup (registro/login, agregar a colección, publicar, proponer, aceptar) para evitar duplicación.
+Suite de integración con `@SpringBootTest` + `@AutoConfigureMockMvc` contra un **MongoDB efímero levantado con Testcontainers** (`TestcontainersMongoConfig`): cada corrida usa su propio contenedor aislado, sin depender de una Mongo local. El catálogo se siembra en el `@BeforeEach` y se limpian las colecciones entre tests. `IntegrationTestBase` centraliza el setup (registro/login, agregar a colección, publicar, proponer, aceptar) para evitar duplicación.
 
 Tests destacados:
 - `ConcurrencyTests` — dos ofertas y dos accept-proposal simultáneos sobre el mismo recurso; valida que optimistic locking + retry resuelve sin perder operaciones.

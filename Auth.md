@@ -45,12 +45,12 @@ Cada sesión es un documento cuyo `_id` es el token opaco (un UUID) que guarda e
 }
 ```
 
-- **Token opaco, no JWT.** El token no contiene información: es solo la llave para buscar la sesión. `JwtAuthenticationFilter` (nombre heredado) lo resuelve contra esta colección en cada request y deja `userId` + `role` como request attributes.
+- **Token opaco, no JWT.** El token no contiene información: es solo la llave para buscar la sesión. `SessionAuthenticationFilter` lo resuelve contra esta colección en cada request y deja `userId` + `role` como request attributes.
 - **TTL + sliding.** `session.ttl` (default 1h, env `SESSION_TTL`) define la vida. Cada request vigente estira `expiresAt` (`SessionService.validateAndTouch`), así una sesión activa no se corta sola. Un índice TTL sobre `expiresAt` (lo crea `SessionService` en un `@PostConstruct`, porque `auto-index-creation` está en `false`) borra los documentos vencidos. El filtro igual chequea `expiresAt > now` para que la expiración sea exacta aunque el barrido TTL de Mongo tarde hasta ~60s.
 - **Revocación.** Logout borra el documento. Si el usuario de una sesión ya no existe en `users`, el filtro borra la sesión y responde `401`.
 
 ### Por qué sesiones y no JWT
 
-En Entrega 4 migramos de JWT stateless a sesiones server-side. Las razones: poder **revocar** (con JWT stateless el logout es no-op del lado del server hasta que expira el token), expiración **sliding** real, y no exponer claims en un token que vive en el cliente. El costo (una lectura a Mongo por request) es bajo y no está en un hot-path; si el load test lo mostrara como cuello de botella, la sesión se puede mover a un store más rápido (Redis/Upstash) sin tocar el resto del flujo.
+Migramos de JWT stateless a sesiones server-side. Las razones: poder **revocar** (con JWT stateless el logout es no-op del lado del server hasta que expira el token), expiración **sliding** real, y no exponer claims en un token que vive en el cliente. El costo (una lectura a Mongo por request) es bajo y no está en un hot-path; si el load test lo mostrara como cuello de botella, la sesión se puede mover a un store más rápido (Redis/Upstash) sin tocar el resto del flujo.
 
-> **JWT legacy.** `AuthService` conserva utilidades de generación/parse de JWT y `jwt.secret` sigue siendo obligatorio al arranque, pero el flujo de auth ya no las usa. Quedan para los tests que las ejercen; es deuda a remover.
+> El JWT quedó totalmente removido: al migrar a sesiones se eliminaron las utilidades JWT de `AuthService`, la prop `jwt.secret` y la dependencia `jjwt`; el filtro pasó a llamarse `SessionAuthenticationFilter`.

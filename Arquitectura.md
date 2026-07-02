@@ -1,3 +1,5 @@
+# Arquitectura
+
 Decisiones de diseño y estructura transversal del backend. El detalle de cada recurso — sus endpoints HTTP **y** cómo se persiste — vive en su propia página ([Auth](Auth), [Users](Users), [Auctions](Auctions), etc.). Las convenciones de API compartidas están en [Convenciones de la API](API-Convenciones) y la visión general del modelo (mapa de colecciones y criterios de embedding) en [Modelo de datos](Modelo-de-datos).
 
 ## Stack tecnológico
@@ -56,7 +58,7 @@ El profe nos había marcado el riesgo simétrico de los campos derivados precalc
 
 ## Autenticación — sesiones server-side
 
-Desde Entrega 4 la autenticación es por **sesión server-side en Mongo**, no por JWT stateless. El token que guarda el cliente es el **id opaco de una sesión** (un UUID), no un JWT firmado.
+La autenticación es por **sesión server-side en Mongo**, no por JWT stateless. El token que guarda el cliente es el **id opaco de una sesión** (un UUID), no un JWT firmado.
 
 - **Login único** en `POST /api/auth/login` (`AuthController` → `AuthService`): valida email + password (BCrypt) contra `users` y crea una sesión vía `SessionService.create(userId, role)`. Devuelve `LoginResponseDto { token, user }`. `register` deja al user logueado con el mismo shape para evitar un segundo round-trip. El flujo es idéntico para USER y ADMIN; la diferencia es el `role` que queda guardado en la sesión.
 - **`SessionService`** gestiona la colección `sessions`: cada sesión guarda `userId`, `role` y `expiresAt`. Da expiración (TTL), **sliding** (cada request vigente estira `expiresAt`) y **revocación** (logout borra el documento). El shape de la colección `sessions` y los endpoints de login/logout están en [Auth](Auth).
@@ -109,7 +111,7 @@ El BE requiere Mongo como **replica set** (`--replSet rs0`) porque usa `@Transac
 
 Las entidades con escrituras concurrentes frecuentes (`User`, `TradePublication`, `Auction`) tienen `@Version private Long version`. Si dos transacciones tocan el mismo documento, la segunda recibe `OptimisticLockingFailureException`. Para tolerar el caso típico (dos ofertas simultáneas sobre la misma subasta), los métodos críticos de los services llevan `@Retryable(retryFor = {OptimisticLockingFailureException, DataIntegrityViolationException}, maxAttempts = 3, backoff = @Backoff(delay = 50, multiplier = 2))`. Si tras 3 intentos sigue chocando, el advice global devuelve `409`.
 
-> El load test de Entrega 4 encontró una race condition real en el login (`setLastLogin` + `save` bumpeaba `@Version` y agotaba los retries). Se resolvió **eliminando** `lastLogin` del `User` — el campo no se usaba en ningún endpoint. Ver [Entrega 4](Entrega-4).
+> El load test encontró una race condition real en el login (`setLastLogin` + `save` bumpeaba `@Version` y agotaba los retries). Se resolvió **eliminando** `lastLogin` del `User` — el campo no se usaba en ningún endpoint. Ver [Entrega Final](Entrega-Final).
 
 > **Migración de datos pre-`@Version`**: documentos creados antes de agregar el campo se hidratan con `version = null` y Spring los trata como nuevos en el siguiente `save()`, disparando `DuplicateKeyException`. `seed.js` corre un backfill idempotente que setea `version = 0` en docs sin el campo.
 

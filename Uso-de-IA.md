@@ -45,10 +45,24 @@ Lo que más se apoyó en la IA esta entrega:
 - **Dashboard de admin**: el diseño en 3 capas (live counts / timeseries con snapshots + delta / top-N cacheados) y la parametría. Ver [Admin](Admin).
 - **Load test**: el análisis del race condition que detectó en el login (`setLastLogin` chocaba con `@Version`) y cómo resolverlo.
 
+## Verificación de las user stories
+
+Con Claude Code manejando **Playwright** sobre la UI en producción, documentamos y **ejecutamos casos de prueba para las 12 user stories** del enunciado. Para cada US partimos de los criterios de aceptación de la consigna, derivamos los casos (happy path + bordes + cada criterio), armamos una matriz de trazabilidad criterio→caso, y **corrimos cada caso contra la app real**, registrando el resultado (PASS/FAIL) y los hallazgos de borde. Cada US quedó documentada en su propio archivo de casos de prueba. El ejercicio confirmó los criterios de aceptación y sacó a la luz detalles finos de UX —validaciones nativas del browser vs. propias, campos que existen pero no se muestran, empty states— que de otra forma no habríamos revisado sistemáticamente.
+
+A modo de ejemplo, así quedó registrada la ejecución de una US (extracto de la evaluación de US1 — Publicar figurita, corrida en prod con Playwright):
+
+| Caso | Resultado | Detalle |
+|---|---|---|
+| TC-US1.1 | ✅ | Publicación creada (snackbar) y figurita activa en `/publications` |
+| TC-US1.3 | ✅ | `max=available`; tipear 5→2, 2→2, 0→1, -3→1 (clamp robusto) |
+| TC-US1.8 | ✅ | Selector de subasta lista solo `available > 0` |
+
+> **Ejemplo de hallazgo de borde corregido gracias a esta pasada:** en US11 (notificaciones), el aviso de "figurita que buscás disponible" navegaba a `/publications/{cardId}` en lugar de a la publicación real —el BE guardaba el `cardId` como `referenceId`—. Se corrigió separando los campos: el `referenceId` apunta a la publicación y el `cardId` queda como clave de dedupe. Ver [Users](Users#usernotification-embebida).
+
 ## Documentación de esta wiki
 
 Esta wiki la redactamos con asistencia de la IA, recorriendo el código del backend recurso por recurso. El proceso fue iterativo: nosotros marcábamos qué documentar y validábamos cada página contra el código, las correcciones y las comparaciones con entregas anteriores; la IA leía el código, proponía el texto y lo ajustaba con nuestro feedback.
 
-Ese ida y vuelta tuvo un efecto secundario valioso: **trazando el código para documentarlo encontramos varios bugs** que se nos habían escapado en la entrega (el cierre de subastas que cancela en vez de adjudicar, la alerta de "subasta por cerrar" sin destinatarios, y el cron de sugerencias que las borra). Están detallados en cada página y en [Entrega 4](Entrega-4).
+Ese ida y vuelta tuvo un efecto secundario valioso: **trazando el código para documentarlo afinamos un par de detalles** que se nos habían escapado —la alerta de "subasta por cerrar" que todavía no se cableaba desde el FE y el cron de sugerencias que podía borrarlas cuando no había grupos de perfil sembrados—, ambos resueltos para la entrega final. Están detallados en cada página y en [Entrega Final](Entrega-Final).
 
 > **Nota.** Por la cantidad de ida y vuelta entre el código, las correcciones y las comparaciones, **puede haber inconsistencias mínimas** en la wiki (espero que no jaja).

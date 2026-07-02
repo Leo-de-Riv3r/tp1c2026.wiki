@@ -6,7 +6,7 @@ Visión general de la persistencia en MongoDB: qué colecciones existen y con qu
 
 | Colección | Entidad | Notas |
 |---|---|---|
-| `users` | `User` | Usuario registrado. Embebe `collection`, `missingCards`, `suggestions` y `notifications`. Ver [Users](Users). |
+| `users` | `User` | Usuario registrado. Embebe `collection`, `missingCards`, `suggestions`, `notifications` y el `vectorProfile` (perfil vectorial para el matching de sugerencias). Ver [Users](Users). |
 | `cards` | `Card` | Catálogo de figuritas, inmutable, cargado por seed. Ver [Cards](Cards). |
 | `publications` | `TradePublication` | Publicaciones de intercambio. Ver [Publications](Publications). |
 | `proposals` | `TradeProposal` | Propuestas sobre publicaciones. Ver [Proposals](Proposals). |
@@ -22,6 +22,7 @@ Visión general de la persistencia en MongoDB: qué colecciones existen y con qu
 | `stats_snapshots` | `StatsSnapshot` | Snapshots diarios de actividad para las curvas del dashboard admin. Ver [Admin](Admin). |
 | `global_notifications` | `GlobalNotification` | Notifications de broadcast (admin → todos los usuarios). Ver [Admin](Admin). |
 | `scheduled_notifications` | `ScheduledNotification` | Cola durable de los avisos de "subasta por cerrar" (`AUCTION_ENDING_SOON`): el cron las entrega como `UserNotification` al vencer. Ver [Auctions](Auctions). |
+| `upcoming_matches` | `UpcomingMatchesCache` | Cache **singleton** (id fijo `current`) de los próximos partidos del Mundial (bonus API-Football); el cron `UpcomingMatchesGenerator` la refresca a diario con `save()` sobre el mismo id (upsert atómico). Ver [Entrega Final](Entrega-Final). |
 
 > **Notifications — modelo híbrido.** Las notifications **de un usuario** están embebidas en su documento (`User.notifications`, tope 20, FIFO). Las de **broadcast** y las **programadas** son colecciones aparte porque no pertenecen a un único usuario / aún no tienen destinatario resuelto. El detalle está en [Users](Users) y [Admin](Admin).
 
@@ -44,7 +45,7 @@ A continuación detallamos los factores que pesamos en cada caso. El enfoque por
 Las **ofertas de una subasta** y las **propuestas sobre una publicación** son conceptualmente parecidas: las dos son la respuesta de otro usuario a un "listado", y las dos tienen una vista "las mías" que cruza varios listados. Aun así, **embebimos las ofertas y NO las propuestas** — decisión deliberada, no automática:
 
 - **`offers` embebidas**: la subasta tiene fecha de cierre y un cap de ofertas pendientes (`maxOffersPerAuction`), así que el volumen está **acotado**, y casi siempre se leen en el contexto de su subasta. La vista "mis ofertas" —que sí cruza subastas— la resolvimos con una **aggregation** (`MongoTemplate` + `$unwind`) y un `bidderId` snapshot, en vez de promoverlas a colección. Es decir: estiramos a propósito el criterio #1 (tienen una identidad propia *débil*) a cambio de no pagar una colección extra para algo acotado.
-- **`proposals` como colección**: una publicación puede recibir muchas propuestas a lo largo del tiempo (**en principio, el volumen no era acotado** — el cap `maxPendingProposals` que agregamos en esta entrega limita las *pendientes*, pero las ya resueltas se siguen acumulando y el límite podría no estar) y la **doble pertenencia** es de primera clase ("las que envié" / "las que recibí" son dos vistas centrales del FE). Esos dos factores pesaron más que la similitud con las ofertas, así que les dimos colección propia aunque "vivan" sobre una publicación.
+- **`proposals` como colección**: una publicación puede recibir muchas propuestas a lo largo del tiempo (**en principio, el volumen no era acotado** — el cap `maxPendingProposals` limita las *pendientes*, pero las ya resueltas se siguen acumulando y el límite podría no estar) y la **doble pertenencia** es de primera clase ("las que envié" / "las que recibí" son dos vistas centrales del FE). Esos dos factores pesaron más que la similitud con las ofertas, así que les dimos colección propia aunque "vivan" sobre una publicación.
 
 El resto de los casos (por qué `notifications` de usuario sí van embebidas pero `global_notifications` no, etc.) están argumentados en cada página de recurso.
 

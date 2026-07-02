@@ -55,7 +55,7 @@ Devuelve las dos listas por separado, cada una paginada:
 >
 > Pasarlo a inglés end-to-end **se puede**, pero no es gratis: hay que cambiar el `@JsonValue`, **migrar** los valores ya guardados (en `cards` y en cada snapshot que copió `type`/`category`: colección, publicaciones, subastas, sugerencias) y actualizar el FE para que mande/espere los nuevos. La limpieza de idioma de E3 atacó lo que sí valía la pena (identificadores de código, nombres de campos persistidos, mensajes al usuario); estos valores se dejaron en español **a propósito** por ese costo/beneficio, no por olvido.
 
-> **Imágenes — fuera de alcance de esta entrega.** El catálogo reserva un campo `imageUrl` (hoy `null` en todas): no cargamos las imágenes de las figuritas porque no encontramos una API ni una forma de scrapearlas que valiera el esfuerzo para esta entrega (mismo criterio que con el origen del catálogo). Cuando se quieran sumar, hay que poblar `imageUrl` en el catálogo **y** mapearlo en la entidad `Card`, que hoy ni lo declara. (Detalle aparte: la entidad declara un campo `player` que viene del **seed viejo** —el catálogo v1 de figuritas inventadas—; con el catálogo v2 el nombre vive siempre en `description`, que es genérico (nombre del jugador, "Official Emblem", etc.), así que `player` quedó sin uso. Vestigio a limpiar.)
+> **Imágenes.** La intención era mostrar la imagen de cada figurita, pero no encontramos una API ni una forma de scrapearlas que valiera el esfuerzo (mismo criterio que con el origen del catálogo), así que quedaron fuera de alcance: el campo `imageUrl` del catálogo queda en `null`.
 
 ## Decisiones
 

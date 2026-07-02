@@ -46,7 +46,7 @@ Registro **histórico e inmutable** de un intercambio concretado entre dos usuar
       "description": "Hirving Lozano - México",
       "country": "México",
       "team": null,
-      "category": "ORO"
+      "category": "EPICO"
     }
   ],
   "createdAt": "2026-04-15T10:00:00",
@@ -74,4 +74,4 @@ Dos slots fijos: `feedbackFromA` (lo que A dejó sobre B) y `feedbackFromB` (lo 
 
 Se embeben (no son colección aparte) porque son exactamente dos por intercambio, acotados, y siempre se leen junto al intercambio.
 
-Al dejar un feedback, el `ExchangeService` **recalcula el `User.rating`** del calificado como promedio de todos los scores que recibió. Esto mantiene el `rating` precalculado en el documento del usuario (ver [Users](Users)) sin correr una aggregation sobre `exchanges` en cada visita al perfil.
+Al dejar un feedback, el `ExchangeService` **recalcula el `User.rating`** del calificado como promedio de los **últimos 21 scores** que recibió (los más recientes). Esto mantiene el `rating` precalculado en el documento del usuario (ver [Users](Users)) sin correr una aggregation sobre `exchanges` en cada visita al perfil.

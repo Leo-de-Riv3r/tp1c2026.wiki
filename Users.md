@@ -1,5 +1,3 @@
-# Users
-
 Perfil del usuario y todo lo que pertenece a él: su **colección** de figuritas, sus **faltantes**, las **sugerencias** de intercambio que recibe y sus **notifications**. Todo esto se persiste **embebido** en el documento del usuario.
 
 **Base path**: `/api/users`

@@ -22,13 +22,13 @@ No hay Swagger/OpenAPI: la documentación viva del contrato son las páginas de 
 
 La estructura está orientada al dominio: cada carpeta agrupa una capa relevante para el flujo de negocio.
 
-- **`controllers`** — controladores REST por dominio: `AuthController`, `UsersController`, `CardsController`, `PublicationsController`, `ProposalsController`, `AuctionsController`, `ExchangesController` y los controllers admin (`AdminStatsController`, `AdminSettingsController`, `AdminBroadcastController`). Reciben HTTP y delegan a servicios. No hay `SuggestionsController` ni `NotificationsController`: las sugerencias y las notifications son del usuario y se sirven desde `UsersController` (`/users/{id}/suggestions`, `/users/{id}/notifications`).
-- **`services`** — lógica de negocio y reglas de dominio. Cada servicio encapsula un flujo: `AuthService`, `SessionService`, `UserService`, `CardService`, `PublicationService`, `ProposalService`, `AuctionService`, `ExchangeService`, `NotificationService`, `StatisticsService`, `ProfileService`.
+- **`controllers`** — controladores REST por dominio: `AuthController`, `UsersController`, `CardsController`, `PublicationsController`, `ProposalsController`, `AuctionsController`, `ExchangesController`, `MatchesController` (bonus: próximos partidos del Mundial) y los controllers admin (`AdminStatsController`, `AdminSettingsController`, `AdminBroadcastController`). Reciben HTTP y delegan a servicios. No hay `SuggestionsController` ni `NotificationsController`: las sugerencias y las notifications son del usuario y se sirven desde `UsersController` (`/users/{id}/suggestions`, `/users/{id}/notifications`).
+- **`services`** — lógica de negocio y reglas de dominio. Cada servicio encapsula un flujo: `AuthService`, `SessionService`, `UserService`, `CardService`, `PublicationService`, `ProposalService`, `AuctionService`, `ExchangeService`, `NotificationService`, `StatisticsService`, `ProfileService`, `UpcomingMatchesService` (bonus API-Football).
 - **`repositories`** — interfaces Spring Data MongoDB, más implementaciones custom en `repositories/impl` para queries con `MongoTemplate`.
 - **`entities`** — documentos Mongo del dominio (`User`, `Card`, `TradePublication`, `TradeProposal`, `Auction`, `Exchange`, `Session`) con subdocumentos embebidos (`CollectionCard`, `MissingCard`, `Suggestion`, `UserNotification`, `AuctionOffer`, `Feedback`), más DTOs bajo `entities/dto`.
 - **`exceptions`** — errores de dominio (`CustomException` + subclases) y `GlobalExceptionAdvice` que normaliza respuestas a `ApiError`.
 - **`config`** — infraestructura cross-cutting (filtro de auth, interceptors de autorización, registro MVC, cache). Detalle abajo.
-- **`scheduled`** — tareas periódicas: `AuctionCloser` (cierra subastas vencidas), `SuggestionGenerator` (regenera sugerencias de intercambio), `AuctionNotificationGenerator` (notifica a los interesados en subastas que cierran pronto) y `StatsSnapshotGenerator` (snapshots diarios para las curvas del dashboard admin).
+- **`scheduled`** — tareas periódicas: `AuctionCloser` (cierra subastas vencidas), `SuggestionGenerator` (regenera sugerencias de intercambio), `AuctionNotificationGenerator` (notifica a los interesados en subastas que cierran pronto), `StatsSnapshotGenerator` (snapshots diarios para las curvas del dashboard admin) y `UpcomingMatchesGenerator` (refresca a diario el cache de próximos partidos del bonus API-Football).
 - **`seed`** — `seed.js` (catálogo + usuarios de prueba, idempotente). Lo corre el servicio `mongo-seed` del compose. Los usuarios base quedan solo con figuritas (colección + faltantes); el resto de la actividad se crea a mano desde el FE.
 
 ### Capas
@@ -128,6 +128,7 @@ Centralizada en `application.properties` y sobrescribible por variables de entor
 - `server.error.include-message=always` — deja que el `message` de las excepciones llegue al cliente.
 - `management.endpoints.web.exposure.include=health` + `management.endpoint.health.show-details=always` — Actuator solo expone health.
 - `management.health.mongodb.enabled=false` — el `MongoHealthIndicator` es incompatible con Atlas M0 (intenta `hello` contra el db `local` y da false negative → Render mata el container). La app igual conecta bien para queries reales. Ver [Deploy en cloud](Deploy-en-cloud).
+- `footballdata.key=${FOOTBALLDATA_KEY:}` — API key del **bonus** de próximos partidos (football-data.org); vacía por default → el refresh es no-op. La acompañan `footballdata.competition` (`WC`), `footballdata.next` (`5`) y `app.scheduled.upcomingMatches.cron` (04:30). Ver [Entrega Final](Entrega-Final).
 
 El detalle de levantar Mongo como replica set (Docker y nativo) está en [Correr el proyecto](Correr-el-proyecto).
 
@@ -139,3 +140,4 @@ Tests destacados:
 - `ConcurrencyTests` — dos ofertas y dos accept-proposal simultáneos sobre el mismo recurso; valida que optimistic locking + retry resuelve sin perder operaciones.
 - `ValidationErrorShapeTests` — confirma que los fallos de `@Valid` devuelven `ApiError`.
 - `AuthMongoTests` — login de user y admin, sesión emitida y `role` correcto.
+- `AuctionBestOfferTest` — el algoritmo de selección automática de la mejor oferta al cerrar (rareza > cantidad > rating; las `conditions` promueven su dimensión).

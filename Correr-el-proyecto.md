@@ -1,4 +1,4 @@
-# Correr el proyecto de forma local
+# Correr el proyecto (local)
 
 Cómo levantar el BE en local. La forma recomendada es **Docker** (stack completo, sin instalar nada). También están las instrucciones para correr **Mongo nativo** + el BE con Maven si preferís no usar Docker para la app.
 
@@ -8,7 +8,7 @@ Cómo levantar el BE en local. La forma recomendada es **Docker** (stack complet
 
 ## Docker — stack completo (recomendado)
 
-Apunta a una Mongo **local** (no Atlas), tiene seed propio y no comparte estado con el cloud. Útil para desarrollo y para los [load tests](Entrega-4).
+Apunta a una Mongo **local** (no Atlas), tiene seed propio y no comparte estado con el cloud. Útil para desarrollo y para los [load tests](Load-test).
 
 **Requisito:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) corriendo.
 
@@ -16,14 +16,14 @@ Apunta a una Mongo **local** (no Atlas), tiene seed propio y no comparte estado 
 
 ```bash
 SPRING_MONGODB_URI=mongodb://mongo:27017/tacs_db?directConnection=true
-JWT_SECRET=una-clave-de-al-menos-32-caracteres-aca
-JWT_EXPIRATION=31536000000
 FRONTEND_URI=http://localhost
+# Opcional — key de football-data.org para el bonus de próximos partidos (sin ella, ese refresh es no-op):
+FOOTBALLDATA_KEY=
 ```
 
 (`mongo` es el hostname del servicio Mongo en la red de Docker; el FE corre en `http://localhost`.) Detalle de cada variable en [Variables de entorno](#variables-de-entorno).
 
-> ⚠️ **`backend/.env.example` está desactualizado**: trae `SPRING_DATA_MONGODB_URI` (nombre viejo, pre-E4) en vez de `SPRING_MONGODB_URI`. Si lo copiás tal cual, el compose sustituye `${SPRING_MONGODB_URI}` por vacío y el BE arranca sin URI de Mongo. Usá los nombres de arriba hasta que se corrija el example.
+> 💡 Alternativamente, copiá `backend/.env.example` a `backend/.env`: ya trae estas variables con los nombres correctos.
 
 Después, desde `backend/`:
 
@@ -52,16 +52,6 @@ docker compose down -v     # apagar + borrar la base (resetea el volumen)
 ```
 
 Para resetear y re-seedear desde cero: `docker compose down -v && docker compose up -d --build`.
-
-### Modo demo (actividad preseedeada)
-
-Para un dashboard admin con curvas, perfiles poblados y todos los flows testeables sin crear datos a mano:
-
-```bash
-docker compose --profile demo up -d --build
-```
-
-El profile `demo` agrega el servicio `mongo-seed-full` que corre `seed/seed_full.js` **después** del seed base: publicaciones, subastas, propuestas y ofertas en todos sus estados, exchanges con feedbacks, snapshots diarios para las curvas del admin, y missing cards repartidas para el ranking de "más buscadas". El admin **no** participa de intercambios (solo visualiza); los flows usan a Pepe / Moni / Dardo.
 
 ### Sobre el build del BE (`Dockerfile`)
 
@@ -103,7 +93,6 @@ mongosh "mongodb://localhost:27018/tacs_db?directConnection=true" --file backend
 ```bash
 # macOS / Linux (bash/zsh) — desde backend/
 export SPRING_MONGODB_URI="mongodb://localhost:27018/tacs_db?directConnection=true"
-export JWT_SECRET="una-clave-de-al-menos-32-caracteres-aca"
 export FRONTEND_URI="http://localhost:5173"
 ./mvnw spring-boot:run
 ```
@@ -111,7 +100,6 @@ export FRONTEND_URI="http://localhost:5173"
 ```powershell
 # Windows (PowerShell) — desde backend\
 $env:SPRING_MONGODB_URI = "mongodb://localhost:27018/tacs_db?directConnection=true"
-$env:JWT_SECRET = "una-clave-de-al-menos-32-caracteres-aca"
 $env:FRONTEND_URI = "http://localhost:5173"
 .\mvnw.cmd spring-boot:run
 ```
@@ -123,18 +111,16 @@ Para **Docker** van en `backend/.env` (el compose las sustituye); para el **modo
 | Variable | Req. | Ejemplo | Descripción |
 |---|---|---|---|
 | `SPRING_MONGODB_URI` | ✅ | `mongodb://localhost:27018/tacs_db?directConnection=true` | URI de Mongo. El `?directConnection=true` es para conectar a un nodo de replica set. (En Docker: `mongodb://mongo:27017/tacs_db?directConnection=true`.) |
-| `JWT_SECRET` | ✅ | `una-clave-de-al-menos-32-caracteres` | Mínimo 32 chars. Legacy, pero obligatorio al arranque (ver [Auth](Auth)). |
 | `FRONTEND_URI` | ✅ | `http://localhost:5173` | Origen(es) CORS permitidos, separados por coma. Exacto, sin trailing slash. |
 | `SESSION_TTL` | ❌ | `3600000` (default, 1 h) | Vida de la sesión en ms (sliding). |
-| `JWT_EXPIRATION` | ❌ | `31536000000` (default) | Legacy. |
+| `FOOTBALLDATA_KEY` | ❌ | — | Key de [football-data.org](https://www.football-data.org) para el bonus de próximos partidos. Sin ella, el refresh diario es no-op. |
 | `PORT` | ❌ | `8080` (default) | Puerto del server (lo usa Render). |
 
 ## Seed
 
 - **`seed/seed.js`** — catálogo de figuritas + usuarios de prueba (Pepe, Moni, Dardo, admin). Idempotente. Incluye el backfill de `version = 0` para optimistic locking.
-- **`seed/seed_full.js`** — actividad de demo encima del base (publicaciones, subastas, propuestas, exchanges, snapshots). Solo si querés el modo demo.
 
-Se corren con `mongosh "<uri>" --file <archivo>`. En Docker los ejecutan los servicios `mongo-seed` / `mongo-seed-full`.
+Se corre con `mongosh "<uri>" --file seed/seed.js`. En Docker lo ejecuta el servicio `mongo-seed`. (Hay además un `seed/seed_load_test.js` que sólo usa el profile de load testing — ver [Load test](Load-test).)
 
 ## Correr los tests
 

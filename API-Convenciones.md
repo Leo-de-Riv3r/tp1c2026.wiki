@@ -1,9 +1,11 @@
+# Convenciones de la API
+
 Reglas compartidas por todos los endpoints. El contrato de cada recurso (paths, bodies, status) está en su página: [Auth](Auth), [Users](Users), [Cards](Cards), [Publications](Publications), [Proposals](Proposals), [Auctions](Auctions), [Exchanges](Exchanges), [Admin](Admin).
 
 ## Base path y autenticación
 
 - **Base path**: `/api`, aplicado globalmente por `WebConfig.configurePathMatch` a todos los `@RestController` (los controllers no repiten el prefijo en su `@RequestMapping`).
-- **Autenticación**: todos los endpoints requieren `Authorization: Bearer <token>`, donde `<token>` es el **id opaco de la sesión** (no un JWT). Lo valida `JwtAuthenticationFilter` en cada request. Detalle en [Arquitectura → Autenticación](Arquitectura#autenticación--sesiones-server-side).
+- **Autenticación**: todos los endpoints requieren `Authorization: Bearer <token>`, donde `<token>` es el **id opaco de la sesión** (no un JWT). Lo valida `SessionAuthenticationFilter` en cada request. Detalle en [Arquitectura → Autenticación](Arquitectura#autenticación--sesiones-server-side).
 - **Endpoints públicos** (sin token): todo bajo `/api/auth` y `/actuator`.
 - **Autorización**: algunos endpoints suman `@RequiresRole("ADMIN")`, `@RequiresOwnerOrAdmin` o `@ValidatesPathUser`. Ver [Arquitectura → Autorización](Arquitectura#autorización).
 
@@ -37,16 +39,13 @@ Todas las excepciones se serializan como `ApiError`. El mapeo lo hace `GlobalExc
 | Excepción | Status |
 |---|---|
 | `BadInputException` | 400 |
-| `ProposalNotInPublicationException` (extiende `BadInputException`) | 400 |
 | `MethodArgumentNotValidException` (Spring, fallos de `@Valid`) | 400 |
 | `UnauthorizedException` | 401 |
 | `ForbiddenException` | 403 |
 | `NotFoundException` | 404 |
-| `UserNotFoundException` / `MissingCardException` / `OfferNotFoundException` (extienden `NotFoundException`) | 404 |
 | `ConflictException` | 409 |
-| `InsufficientCardException` / `AuctionClosedException` / `OfferAlreadyProcessedException` / `OfferAlreadyRejectedException` (extienden `ConflictException`) | 409 |
 | `OptimisticLockingFailureException` (Spring, conflicto de versioning) | 409 |
 | `UnprocessableException` | 422 |
 | `Exception` (catch-all) | 500 |
 
-El detalle de cuándo dispara cada una está en la página del recurso que la lanza.
+`CustomException` tiene esas 6 subclases concretas (una por status), cada una con su `HttpStatus` fijo; el dominio las lanza con un mensaje descriptivo en vez de derivar una clase por caso. El detalle de cuándo dispara cada una está en la página del recurso que la lanza.

@@ -23,4 +23,4 @@
 
 **Proceso**
 - [Uso de IA](Uso-de-IA)
-- [Entrega 4](Entrega-4)
+- [Entrega Final](Entrega-Final)

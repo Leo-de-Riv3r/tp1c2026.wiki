@@ -1,5 +1,3 @@
-# Entrega Final
-
 Enviada con el tag `Entrega_Final` en los repos de BE y FE. El foco fue **cerrar la devolución de la Entrega 4**, terminar de ajustar features que habían quedado con casos borde sin resolver, y sumar algunas **mejoras por iniciativa propia**. Los cambios de BE se mergearon a `master` vía PRs; acá va el resumen por tema, con causa raíz y cómo se corrigió.
 
 ## Correcciones de la devolución de Entrega 4
@@ -32,7 +30,13 @@ Notificaciones de "figurita que buscás disponible" en una subasta y en una publ
 
 Sumadas por cuenta propia en la ventana entre los tags `Entrega_4` y `Entrega_Final`:
 
-- **Bonus: próximos partidos del Mundial (API-Football).** Un widget en el Home con los próximos partidos y una cuenta regresiva. Del lado del BE: `MatchesController` (`GET /matches/upcoming`), `UpcomingMatchesService` (consume football-data.org), un cron diario (`UpcomingMatchesGenerator`) y un cache singleton en la colección `upcoming_matches`. La key se inyecta por `FOOTBALLDATA_KEY`; si falta, el refresh es no-op. Ver [Modelo de datos](Modelo-de-datos).
+- **Bonus: próximos partidos del Mundial (API-Football).** Un widget en el Home lista los próximos partidos con una cuenta regresiva al más cercano. Del lado del BE lo resolvimos con un **cache read-through**: la lectura es barata y el refresh corre en background, sin pegarle a la API en cada request.
+  - **Refresh** (`UpcomingMatchesService.refreshFromApi`): pega a football-data.org (`GET /competitions/WC/matches?status=SCHEDULED,TIMED`, `WC` = Mundial), mapea cada partido a la forma que consume el FE (`homeTeam`/`homeCrest`, `awayTeam`/`awayCrest`, `kickoff` normalizado a ISO-8601 UTC, `venue`, `round`), se queda con los próximos `N` (`footballdata.next`, default 5) y los guarda en el cache.
+  - **Triggers** (`UpcomingMatchesGenerator`, mismo patrón que los otros crons): uno **diario a las 04:30** (1 call/día, dentro del free tier de football-data.org) más un refresh **al arranque** (async), así el Home ya tiene datos sin esperar al primer cron.
+  - **Lectura** (`GET /matches/upcoming` → `MatchesController`): sirve **solo desde el cache** en Mongo; devuelve lista vacía si todavía no se pobló.
+  - **Resiliencia**: si falta la key el refresh es no-op; si la API falla o devuelve 0 partidos, **conserva el cache previo** (no lo pisa con vacío) — el widget nunca queda roto.
+  - **Persistencia**: un cache **singleton** (`upcoming_matches`, id fijo `current`) que se sobrescribe con `save()` → upsert atómico, sin ventana de lista vacía. Ver [Modelo de datos](Modelo-de-datos).
+  - La key viaja en el header `X-Auth-Token`, se inyecta por env (`FOOTBALLDATA_KEY`) y nunca se commitea.
 
 Widget de próximos partidos del Mundial en el Home, con cuenta regresiva
 <img width="726" height="345" alt="proximo 2" src="https://github.com/user-attachments/assets/d6a453bd-8f36-4780-9dd7-604209946883" />

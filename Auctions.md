@@ -44,8 +44,8 @@ Una **subasta** pone una figurita a competencia: el publicante la ofrece y otros
   "creationDate": "2026-04-01T10:00:00",
   "closeDate": "2026-04-02T10:00:00",
   "conditions": [
-    { "type": "MIN_REPUTATION", "quantity": 4 },
-    { "type": "MIN_CARD_COUNT", "quantity": 2 }
+    { "_class": "…conditions.MinimalReputation", "reputation": 4 },
+    { "_class": "…conditions.MinimalCardCount", "count": 2 }
   ],
   "status": "ACTIVE",
   "bestOffer": null,
@@ -80,9 +80,9 @@ Una subasta admite hasta **N ofertas PENDIENTES** (`maxOffersPerAuction`, defaul
 
 ### Condiciones (`conditions`)
 
-Requisitos opcionales que el publicante define para acotar quién puede ofertar. Modeladas como **array de subdocumentos con discriminador `type`** (patrón Strategy: cada tipo valida en su clase). Tipos:
+Requisitos opcionales que el publicante define para acotar quién puede ofertar. Modeladas como **subdocumentos polimórficos** (patrón Strategy: cada tipo valida en su clase). Tipos:
 
-| `type` | Clase | Valida |
+| `filterName` | Clase | Valida |
 |---|---|---|
 | `MIN_REPUTATION` | `MinimalReputation` | Rating mínimo del bidder. |
 | `MIN_EXCHANGES` | `MinimalExchanges` | Intercambios concretados mínimos del bidder. |
@@ -90,6 +90,8 @@ Requisitos opcionales que el publicante define para acotar quién puede ofertar.
 | `MIN_CATEGORY` | `MinimalCategory` | Categoría mínima de las figuritas ofrecidas. |
 
 El array vacío significa "sin condiciones". Sumar un tipo nuevo no requiere tocar el schema del documento.
+
+**Persistencia vs API.** En Mongo cada condición se guarda polimórficamente: sin `@TypeAlias`, el discriminador es `_class` (el FQN del subtipo) y cada una persiste su propio campo — `reputation`, `count`, `quantity` (`MinimalExchanges`) o `category`. En la **API** el shape es plano: `{ filterName, quantity?, value? }`, donde `filterName` es el tipo (`MIN_REPUTATION`, `MIN_CATEGORY`, …), `quantity` el umbral numérico y `value` la categoría mínima (`MIN_CATEGORY`).
 
 ### Estados
 

@@ -26,6 +26,8 @@ Todos comparten password **`123456`**.
 | `moniargento@gmail.com` | USER | Con colección |
 | `dfuseneco@outlook.com` | USER | Vacío — para probar empty states |
 | `admin@mail.com` | ADMIN | Panel `/admin` |
+| `johndoe@gmail.com` | USER | Password `Password1` |
+| `janedoe@gmail.com` | USER | Password `Password1` |
 
 ---
 
@@ -55,4 +57,4 @@ Cada página combina **el contrato HTTP** (con qué endpoints se obtiene/muta) *
 
 ### Proceso y entregas
 - **[Uso de IA](Uso-de-IA)**
-- **[Entrega 4](Entrega-4)** — decisiones de BE y changelog E3 → E4.
+- **[Entrega Final](Entrega-Final)** — decisiones de BE y changelog de la entrega final.

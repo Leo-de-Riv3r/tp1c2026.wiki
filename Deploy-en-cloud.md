@@ -46,8 +46,8 @@ Configuración que hace falta sí o sí:
 | Variable | Valor |
 |---|---|
 | `SPRING_MONGODB_URI` | `mongodb+srv://tacs-db:{PASSWORD}@tacs-db-2026.4rl4y6j.mongodb.net/tacs_db?retryWrites=true&w=majority` |
-| `JWT_SECRET` | clave fresh de prod (≥32 chars), **solo** en env vars / password manager, nunca en el repo |
 | `FRONTEND_URI` | `https://tacs-2026.netlify.app` |
+| `FOOTBALLDATA_KEY` | key de [football-data.org](https://www.football-data.org) para el bonus de próximos partidos (opcional; sin ella el refresh es no-op) |
 | `PORT` | lo setea Render automáticamente |
 
 ## Netlify (frontend)
@@ -56,7 +56,7 @@ Configuración que hace falta sí o sí:
 
 ## Seedear Atlas
 
-El catálogo y los usuarios de prueba se cargan corriendo `seed.js` (y opcionalmente `seed_full.js`) **contra el cluster M0**, apuntando `mongosh` a la connection string de Atlas en lugar de la local (mismo comando en cualquier shell):
+El catálogo y los usuarios de prueba se cargan corriendo `seed.js` **contra el cluster M0**, apuntando `mongosh` a la connection string de Atlas en lugar de la local (mismo comando en cualquier shell):
 
 ```shell
 mongosh "mongodb+srv://tacs-db:{PASSWORD}@tacs-db-2026.4rl4y6j.mongodb.net/tacs_db?retryWrites=true&w=majority" --file backend/seed/seed.js

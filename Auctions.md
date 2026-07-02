@@ -12,7 +12,7 @@ Una **subasta** pone una figurita a competencia: el publicante la ofrece y otros
 | `GET` | `/` | `userId?`, `name?`, `country?`, `team?`, `category?`, `cardType?`, `page`, `per_page` | `PaginationDtoOutput<AuctionDto>` | Con `userId` → subastas de ese usuario (**todos** los estados). Sin `userId` → **activas** con filtros, excluyendo las propias. Restringido por `@RequiresOwnerOrAdmin` sobre `userId`. |
 | `GET` | `/offers` | `userId?` | `UserBidDto[]` | Ofertas hechas por un usuario (vista "Mis Ofertas", shape plano). Sin `userId` usa el de la sesión. Restringido por `@RequiresOwnerOrAdmin`. |
 | `GET` | `/{auctionId}` | — | `AuctionDto` | Detalle. `404` si no existe. |
-| `POST` | `/{auctionId}/interested` | — | `ApiResponse<Void>` | Marca al usuario como interesado (lo usa el aviso de "subasta por cerrar"). 🐛 Bug conocido: el FE no lo consume hoy — ver abajo. |
+| `POST` | `/{auctionId}/interested` | — | `ApiResponse<Void>` | Marca al usuario como interesado (lo usa el aviso de "subasta por cerrar"). El FE lo cablea con el botón "Me interesa" (subastas activas ajenas). |
 | `DELETE` | `/{auctionId}` | — | `ApiResponse<Void>` | **Solo el dueño.** Cancela: libera el commit del publicante y de todos los bidders pendientes, y los notifica. `409` si no está activa o ya expiró. |
 
 ### Ofertas
@@ -21,7 +21,7 @@ Una **subasta** pone una figurita a competencia: el publicante la ofrece y otros
 |---|---|---|---|---|
 | `POST` | `/{auctionId}/offers` | `{ items: [{ cardId, amount }] }` | `ApiResponse<AuctionOfferDto>` (201) | El bidder oferta. Falla si es su propia subasta, si está vencida, si **no cumple las `conditions`** (`422`), o si la subasta **llegó al tope de ofertas pendientes** (`409`, ver abajo). Compromete las cards por `amount`. |
 | `DELETE` | `/{auctionId}/offers/{offerId}` | — | `ApiResponse<Void>` | El bidder cancela su oferta. Libera su commit. |
-| `PUT` | `/{auctionId}/offers/{offerId}/best` | — | `ApiResponse<Void>` | El publicante marca una oferta como `bestOffer`. **No cierra** la subasta. 🐛 Bug conocido: el FE no lo consume hoy — ver *Cierre*. |
+| `PUT` | `/{auctionId}/offers/{offerId}/best` | — | `ApiResponse<Void>` | El publicante **pre-marca** una oferta como `bestOffer` (**no cierra** la subasta). Es opcional: si al vencer no hay ninguna marcada, el cron elige la mejor automáticamente — ver *Cierre*. |
 | `PUT` | `/{auctionId}/offers/{offerId}/reject` | — | `ApiResponse<Void>` | El publicante rechaza una oferta. Libera el commit del bidder. |
 | `PUT` | `/{auctionId}/offers/{offerId}/accept` | — | `ApiResponse<Void>` | **Accept manual**: el publicante elige ganadora y **cierra** la subasta sin esperar al cron. Transfiere bilateralmente, rechaza las demás, crea el [Exchange](Exchanges), incrementa `exchangesAmount` en publicante y winner. |
 
@@ -101,11 +101,11 @@ El array vacío significa "sin condiciones". Sumar un tipo nuevo no requiere toc
 Una subasta sale de `ACTIVE` por dos caminos:
 
 - **Accept manual** (`PUT .../accept`): el publicante elige la oferta ganadora y cierra la subasta → `AWARDED`. Es el camino que **usa el FE** hoy.
-- **Cron `AuctionCloser`** (cada 5 min): al cumplirse el `closeDate`, cierra la subasta **leyendo `bestOffer`** — si hay `bestOffer`, la adjudica (`AWARDED`: transfiere, rechaza las demás, crea el Exchange, incrementa `exchangesAmount`); si `bestOffer` es `null`, la **cancela** (`CANCELLED`) y libera los commits.
+- **Cron `AuctionCloser`** (cada 5 min): al cumplirse el `closeDate`, **adjudica a la mejor oferta**. Toma la `bestOffer` si el publicante la pre-marcó; si no, la **auto-selecciona** entre las pendientes (`selectBestOffer`, ver abajo). Con ganadora → `AWARDED` (transfiere, rechaza las demás, crea el Exchange, incrementa `exchangesAmount`); **solo si no recibió ninguna oferta** → `CANCELLED` y libera los commits.
 
-`bestOffer` se setea con `PUT .../best` (el publicante marca su preferida; **no** cierra la subasta) o queda seteada al adjudicar por accept manual.
+`bestOffer` puede quedar seteada de tres formas: por `PUT .../best` (el publicante marca su preferida sin cerrar), al adjudicar por accept manual, o auto-seleccionada por el cron al vencer.
 
-> 🐛 **Bug conocido (detectado post-entrega).** Falta el **algoritmo de selección de mejor oferta** que debía setear `bestOffer` automáticamente, y el FE tampoco cablea `PUT /best`. Por eso `bestOffer` está siempre en `null` al vencer y **el cron cancela toda subasta que expira sin accept manual** —aunque tenga ofertas—, en vez de adjudicarla. El único camino de adjudicación que funciona hoy es el **accept manual**. Lo encontramos probando los cierres por vencimiento; queda pendiente implementar el algoritmo (y/o cablear `/best`). Ver [Entrega 4](Entrega-4).
+> **Selección automática de la mejor oferta.** Cuando el cron cierra una subasta que no tiene `bestOffer` marcada, `selectBestOffer` rankea las ofertas **pendientes** y elige la mejor. El orden de criterios es **rareza → cantidad → rating**: la categoría más alta entre las cartas ofrecidas, luego el total de unidades ofrecidas, luego el rating del oferente; la oferta más temprana desempata. Además, las `conditions` de la subasta **promueven su dimensión asociada al frente del ranking** (una subasta con una condición sobre categoría prioriza la rareza, una sobre cantidad prioriza el volumen, etc.), y las dimensiones restantes siguen en el orden fijo. Así, toda subasta que vence con al menos una oferta se **adjudica** — el accept manual sigue disponible para cerrarla antes de tiempo.
 
 ## Interés y aviso de "subasta por cerrar"
 
@@ -115,4 +115,4 @@ Una subasta sale de `ACTIVE` por dos caminos:
 - Al marcarse interesado, el usuario se **suma** a las agendadas de esa subasta.
 - El cron `AuctionNotificationGenerator` (cada ~5 min) **entrega** las vencidas como [`UserNotification`](Users#usernotification-embebida) a cada interesado (deliver-then-delete, con dedupe por usuario+subasta para no inundar) y las borra. Vive en Mongo para sobrevivir a restarts.
 
-> 🐛 **Bug conocido (detectado post-entrega).** `interestedUsers` solo se puebla vía `POST /interested`, que **se nos escapó cablear en el FE** (el seed lo deja vacío). Así que, aunque toda la maquinaria del backend corre, la alerta `AUCTION_ENDING_SOON` **no tiene destinatarios** en la práctica. Falta cablear el "me interesa" en el FE para que el aviso llegue. Ver [Entrega 4](Entrega-4).
+> El botón "Me interesa" del FE llama a `POST /interested` y puebla `interestedUsers`, así que la alerta `AUCTION_ENDING_SOON` ya tiene destinatarios. En la entrega final se cableó este endpoint, que antes había quedado sin conectar del lado del FE.
